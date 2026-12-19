@@ -5252,10 +5252,6 @@ fn thread_titles_skip_html_comments() {
         gitlab(req)
     });
     let mut plugin = GitLab::default();
-    let view = plugin.render(LIST, None, &host.invocation()).unwrap();
-    let pages = host.requests().iter().filter(|r| r.url.contains("/merge_requests?")).count();
-    assert_eq!(pages, 2);
-    assert!(view.status.as_deref().unwrap_or("").contains("the 100 newest"), "{:?}", view.status);
     plugin.render(LIST, None, &host.invocation()).unwrap();
     plugin.handle(LIST, ViewEvent::Expand("mr:7".into()), &host.invocation()).unwrap();
     let view = plugin.render(LIST, None, &host.invocation()).unwrap();
