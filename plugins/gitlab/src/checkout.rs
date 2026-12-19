@@ -48,7 +48,10 @@ pub(crate) fn check_out(project: &Project, repo: &Repo, mr: &MergeRequest) -> Re
     if status.changed_files > 0 && status.branch.as_deref() != Some(local.as_str()) {
         let current = status.branch.as_deref().unwrap_or("the detached HEAD");
         let items = [
-            PickItem::new("stash", &format!("Stash the {} changed files, then check out {local}", status.changed_files)),
+            PickItem::new("stash", &format!("Stash the {}, then check out {local}", match status.changed_files {
+                1 => "changed file".to_owned(),
+                n => format!("{n} changed files"),
+            })),
             PickItem::new("cancel", "Cancel and keep working on the changes"),
         ];
         if host::pick(&format!("{current} has uncommitted changes"), &items)?.as_deref() != Some("stash") {
