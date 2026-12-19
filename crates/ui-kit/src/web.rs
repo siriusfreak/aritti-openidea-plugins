@@ -80,6 +80,9 @@ struct Config {
     toolbar_icon_buttons: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default)]
     toolbar_groups: std::collections::BTreeMap<String, Vec<ToolbarGroup>>,
+    /// What a view lists, for its status line count ("12 merge requests"); "resources" by default.
+    #[serde(default)]
+    count_labels: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     group: Option<Group>,
 }
@@ -585,7 +588,7 @@ pub fn handle_with_actions<T: Plugin + Views>(plugin: &mut T, view: &str, event:
             .map(|a|json!({"id":a.id,"label":a.label,"kind":a.kind,"keys":a.keys,"icon":a.icon,"replacesOpen":a.replaces_open})).collect());
         Ok(json!({"title":title,"plugin":config.title,"uiLanguage":config.ui_language,"body":body(model.body),"status":model.status,
             "toolbar":model.toolbar.iter().map(|b|json!({"key":b.id,"label":b.label,"icon":b.icon,"enabled":b.enabled})).collect::<Vec<_>>(),
-            "actions":actions,"fieldActions":config.field_actions,"contextButtons":config.context_buttons.get(view),"iconButtons":config.toolbar_icon_buttons.get(view),"toolbarGroups":config.toolbar_groups.get(view),
+            "actions":actions,"fieldActions":config.field_actions,"contextButtons":config.context_buttons.get(view),"iconButtons":config.toolbar_icon_buttons.get(view),"toolbarGroups":config.toolbar_groups.get(view),"countLabel":config.count_labels.get(view),
             "activeView":view,"viewTabs":config.group_for(&physical).map(|group| &group.tabs)}))
     })();
     let answer = match result {

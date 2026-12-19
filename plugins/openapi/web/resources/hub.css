@@ -64,6 +64,13 @@ tbody tr:hover{background:var(--ui-hover)}
 .tree-toggle.ui-button{border:0;background:none;padding:0}
 .tree-cell>.view-icon{flex:0 0 16px}
 .tree-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Trees fit the dock: fixed layout, one line per cell with an ellipsis (full text in the tooltip), no horizontal scroll. */
+table.resource-tree{table-layout:fixed;width:100%}
+table.resource-tree td{max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
+table.resource-tree:not(.resource-tree--plain) th:nth-child(2),table.resource-tree td.tree-details{width:34%;max-width:320px}
+table.resource-tree td.tree-details{color:var(--ui-muted)}
+.tree-text{display:flex;flex-direction:column;justify-content:center;min-width:0}
+.tree-detail{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ui-muted);font-size:12px;line-height:16px}
 .resource-tree--plain thead{display:none}
 .legacy{display:block;position:relative;min-height:100%;height:100%}
 footer{flex:none;padding:var(--ui-space-1) var(--ui-space-2);border-top:1px solid var(--ui-separator);color:var(--ui-muted);font-size:var(--ui-text-small);overflow-wrap:anywhere}
@@ -77,6 +84,14 @@ th .view-icon{width:12px;height:12px}
 }
 /* Narrow docks share the width between columns and ellipsize identifiers (full value in the cell title). */
 @media(max-width:640px){
+  /* Trees: the details move under the label (two compact lines) instead of a squeezed column. */
+  table.resource-tree th:nth-child(2),table.resource-tree td.tree-details{display:none}
+  table.resource-tree thead{display:none}
+  table.resource-tree .tree-cell:has(.tree-detail){height:32px}
+  .tree-detail{display:block}
+  /* Toolbar buttons with an icon show the icon only; the label is the tooltip. */
+  .toolbar .ui-toolbar-labelled:not(.ui-icon-button){padding-inline:4px}
+  .toolbar .ui-toolbar-labelled:not(.ui-icon-button) .action-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   table.resources{table-layout:fixed}
   table.resources td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   table.resources th .ui-button{display:block;overflow:hidden;text-overflow:ellipsis}

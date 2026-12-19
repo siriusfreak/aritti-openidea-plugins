@@ -123,6 +123,8 @@
     const overflow = button.key === "more-actions" || ["more", "more-horizontal", "more-vertical"].includes(button.icon);
     const label = element("span", button.label, "action-label"); b.append(label); b.type = "button"; b.disabled = !button.enabled;
     const icon = viewIcon(button.icon); if (icon) b.prepend(icon);
+    // Narrow docks show toolbar buttons with an icon as icons only (hub.css); the label stays as the tooltip.
+    if (toolbar && icon) {b.title = button.label;b.classList.add("ui-toolbar-labelled");}
     if (toolbar && icon && (overflow || state.model.iconButtons?.includes(button.key) || ["refresh", "reindex", "more-actions", "reset", "expand-all", "collapse-all", "reload-saved", "preferences", "settings", "graph-zoom-in", "graph-zoom-out", "graph-zoom-reset", "graph-clear-selection", "routes:clear"].includes(button.key))) {
       b.classList.add("ui-icon-button"); label.classList.add("ui-visually-hidden"); b.title = button.label;
     }
@@ -472,7 +474,13 @@
             toggle.addEventListener("click",e=>{e.stopPropagation();rowEvent({kind:row.expanded ? "collapse":"expand",key:row.key});});
           }
           const icon=viewIcon(row.icon)||element("span",null,"view-icon");icon.setAttribute("aria-hidden","true");
-          line.append(toggle,icon,label);td.replaceChildren(line);
+          // The detail repeats under the label; hub.css shows it there only when the Details column is hidden (narrow docks).
+          const text=element("span",null,"tree-text");text.append(label);
+          if(row.detail){const detail=element("span",row.detail,"tree-detail");detail.setAttribute("aria-hidden","true");text.append(detail);label.title=`${cell}\n${row.detail}`;}
+          line.append(toggle,icon,text);td.replaceChildren(line);
+        }
+        if (i === 1 && body.kind === "tree") {
+          td.classList.add("tree-details");td.title=String(cell);
         }
         if(body.editable) {
           const original=td.cloneNode(true);td.contentEditable = "true";td.setAttribute("aria-label",columnLabel(columns[i]));
@@ -519,7 +527,11 @@
       const nodes=[...tbody.querySelectorAll('tr')],next=nodes.find(node=>node.dataset.resourceKey === focusedKey) || nodes.find(node=>node.dataset.resourceKey === q.selected) || nodes.find(node=>node.tabIndex === 0);
       next?.focus({preventScroll:true});
     }
-    setStatus(tr("shared.resourceCount","{visible} of {total} resources",body.kind === "tree" ? {visible:visible.filter(row=>!row.parent).length,total:rows.filter(row=>!row.parent).length} : {visible:visible.length,total:rows.length})+(body.totalRows>rows.length?" "+tr("shared.availableCount","({count} available)",{count:body.totalRows}):"")+(state.model.status?` · ${state.model.status}`:""),state.statusDelay);
+    const counts=body.kind === "tree" ? {visible:visible.filter(row=>!row.parent).length,total:rows.filter(row=>!row.parent).length} : {visible:visible.length,total:rows.length};
+    // A view may name what it lists ("merge requests"); "resources" is the generic fallback.
+    const noun=typeof state.model.countLabel === "string" && state.model.countLabel ? state.model.countLabel : null;
+    const count=noun ? (counts.visible === counts.total ? `${counts.total} ${noun}` : tr("shared.itemCount","{visible} of {total} {noun}",{...counts,noun})) : tr("shared.resourceCount","{visible} of {total} resources",counts);
+    setStatus(count+(body.totalRows>rows.length?" "+tr("shared.availableCount","({count} available)",{count:body.totalRows}):"")+(state.model.status?` · ${state.model.status}`:""),state.statusDelay);
   }
   function inlineActionState(model) {
     const keys=Object.values(model?.fieldActions || {}).map(action=>action.button);

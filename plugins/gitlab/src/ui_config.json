@@ -33,6 +33,10 @@
   "project_free_buttons": [
     "new-token"
   ],
+  "count_labels": {
+    "merge-requests": "merge requests",
+    "gitlab-projects": "projects"
+  },
   "context_buttons": {
     "merge-requests": [],
     "merge-request": [

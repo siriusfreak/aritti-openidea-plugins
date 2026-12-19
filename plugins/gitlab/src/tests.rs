@@ -5207,3 +5207,15 @@ If gitlab.example.com is your GitLab, set GitLab server to https://gitlab.exampl
         assert_eq!(text, NO_REMOTE, "a GitHub remote is not a GitLab server");
     }
 }
+
+/// The list's status line counts merge requests, not "resources" (the ui-kit default).
+#[test]
+fn the_list_counts_merge_requests() {
+    let host = setup();
+    let mut plugin = GitLab::default();
+    let message = serde_json::json!({"channel":"ui-kit","sequence":1,"targetView":LIST,"frameId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","project":"/project","op":"render"}).to_string();
+    plugin.handle(LIST, ViewEvent::Message(message), &host.invocation()).unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&host.view_messages().last().unwrap().1).unwrap();
+    assert_eq!(reply["model"]["countLabel"], "merge requests");
+    assert_eq!(reply["model"]["body"]["kind"], "tree");
+}
