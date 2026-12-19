@@ -291,7 +291,7 @@
     };
     const kind = row.key.split(":")[0];
     const actions=(state.model.actions || []).filter(action=>action.enabled !== false && (!action.kind || action.kind === kind) && (!action.keys || action.keys.includes(row.key)));
-    if(row.activationEnabled !== false && !actions.some(action=>action.replacesOpen)) item(row.activationLabel || (row.expandable ? (row.expanded ? tr("shared.collapse","Collapse"):tr("shared.expand","Expand")) : tr("shared.open","Open")),()=>activate(row,body),row.activationIcon || (row.expandable ? (row.expanded ? "chevron-up":"chevron-down") : "file"));
+    if(row.activationEnabled !== false && !actions.some(action=>action.replacesOpen)) item(row.activationLabel || (row.expandable && state.model.activateExpandable !== true ? (row.expanded ? tr("shared.collapse","Collapse"):tr("shared.expand","Expand")) : tr("shared.open","Open")),()=>activate(row,body),row.activationIcon || (row.expandable ? (row.expanded ? "chevron-up":"chevron-down") : "file"));
     for (const action of actions) {
       item(action.label,()=>send({op:"command",id:action.id,key:row.key}),action.icon);
     }

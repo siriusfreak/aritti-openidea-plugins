@@ -6,7 +6,7 @@ authors = ["Arnaud Ritti <arnaud.ritti@gmail.com>"]
 homepage = "https://github.com/arnaud-ritti/openidea-plugins/tree/main/plugins/gitlab"
 license = "MIT"
 change-notes = """\
-Next release: Large repositories: file opens and saves no longer read the repository or GitLab, a repository change asks GitLab only for a new branch or commit, one click reads the repository once, and only Repository lists ignored folders, so the plugin is no longer stopped as crashed; a self-hosted server is approved once in Settings (net:setting:server, OpenIDEA 0.1.54 or newer) and then works from the window and the status bar; first-run messages name the server, the setting and the permission to change; the list shows the 100 newest merge requests, fits narrow windows and counts merge requests; New Merge Request tab with a create form, and non-HTTPS server values are reported. \
+Next release: Large repositories: file opens and saves no longer read the repository or GitLab, a repository change asks GitLab only for a new branch or commit, and only Repository lists ignored folders, so the plugin is no longer stopped as crashed; a self-hosted server is approved once in Settings (net:setting:server, OpenIDEA 0.1.54 or newer); first-run messages name the server, setting and permission, and thread titles hide HTML comments; the list shows the 100 newest merge requests, fits narrow windows, and a double click opens a merge request in Details or a thread at its line; Check Out Branch on a row fetches only that branch and asks before stashing, plus the New Merge Request tab. \
 0.5.0: status bar menu, Repository picker, More… in Details, token confirmation for self-hosted servers, many fixes. \
 0.3.0: commits, pipelines and job details with retry and cancel, snippet and merge request forms, self-hosted HTTPS servers. \
 0.2.0: Merge Request window sections, distinct window icons and plugin icon."""
@@ -167,6 +167,12 @@ when = "plugin.aritti.gitlab.mrSelected"
 name = "secondary-token"
 label = "Secondary GitLab personal access token"
 description = "Optional second account on the same GitLab server; select secondary in the account slot setting. api and read_user scopes are required."
+
+[[contributes.commands]]
+id = "checkout-merge-request"
+title = "GitLab: Check Out Merge Request Branch"
+category = "GitLab"
+when = "plugin.aritti.gitlab.mrSelected"
 
 [[contributes.commands]]
 id = "checkout-source-cli"
