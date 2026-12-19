@@ -6,7 +6,7 @@ use openidea_plugin::host::storage;
 use openidea_plugin::{Error, HttpRequest, LogLevel, host};
 use std::cell::Cell;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -68,15 +68,17 @@ pub(crate) fn server_prefix() -> String {
 pub const TOKEN: &str = "token";
 pub(crate) fn token() -> &'static str { if host::setting_string("accountSlot").as_deref()==Some("secondary") {"secondary-token"} else {TOKEN} }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct User {
     pub id: u64,
     pub username: String,
     pub name: String,
+    /// GitLab marks bot users (project and group access tokens, service accounts).
+    pub bot: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Pipeline {
     pub id: u64,
@@ -84,7 +86,7 @@ pub struct Pipeline {
     pub web_url: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Job {
     pub id: u64,
@@ -95,13 +97,13 @@ pub struct Job {
     pub allow_failure: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Permissions {
     pub can_merge: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Milestone {
     pub id: u64,
@@ -113,7 +115,7 @@ struct Label {
     name: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct DiffRefs {
     pub base_sha: String,
@@ -121,7 +123,7 @@ pub struct DiffRefs {
     pub start_sha: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct MergeRequest {
     pub iid: u64,
@@ -146,6 +148,8 @@ pub struct MergeRequest {
     pub force_remove_source_branch: Option<bool>,
     pub squash: bool,
     pub user: Option<Permissions>,
+    pub updated_at: String,
+    pub has_conflicts: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -155,13 +159,13 @@ pub struct RebaseState {
     pub merge_error: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Approver {
     pub user: User,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Approvals {
     pub approved_by: Vec<Approver>,
@@ -170,7 +174,7 @@ pub struct Approvals {
     pub user_can_approve: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct NotePosition {
     pub new_path: Option<String>,
@@ -179,7 +183,7 @@ pub struct NotePosition {
     pub old_line: Option<u32>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Note {
     pub id: u64,
@@ -218,7 +222,7 @@ impl Note {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Discussion {
     pub id: String,
@@ -240,7 +244,7 @@ impl Discussion {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Award {
     pub id: u64,
@@ -248,7 +252,7 @@ pub struct Award {
     pub user: User,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct DraftNote {
     pub id: u64,
@@ -257,7 +261,7 @@ pub struct DraftNote {
     pub position: Option<NotePosition>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FileDiff {
     pub old_path: String,
@@ -268,7 +272,7 @@ pub struct FileDiff {
     pub renamed_file: bool,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Commit {
     pub id: String,
@@ -286,7 +290,7 @@ pub struct TimelineEvent {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ProjectInfo {
     pub id: u64,
@@ -869,6 +873,11 @@ impl Project<'_> {
         }
 
         rest("POST", &self.mr(iid, "/draft_notes"), Some(body)).map(drop)
+    }
+
+    /// Deletes one pending review comment.
+    pub fn delete_draft(&self, iid: u64, draft: u64) -> Result<(), Error> {
+        rest("DELETE", &self.mr(iid, &format!("/draft_notes/{draft}")), None).map(drop)
     }
 
     pub fn publish_drafts(&self, iid: u64) -> Result<(), Error> {

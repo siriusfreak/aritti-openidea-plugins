@@ -240,6 +240,9 @@ struct Action {
     icon: Option<String>,
     #[serde(default)]
     replaces_open: bool,
+    /// Also shown as an icon button on the row (on hover, focus or selection), not only in its menu.
+    #[serde(default)]
+    inline: bool,
 }
 
 #[derive(Deserialize)]
@@ -589,7 +592,7 @@ pub fn handle_with_actions<T: Plugin + Views>(plugin: &mut T, view: &str, event:
         let title = config.views.get(view).ok_or(Error::Stale)?;
         let model = plugin.render(view, Some(Viewport { first_row: 0, rows: 5000 }), ctx)?;
         let actions = actions(plugin, view, &model)?.unwrap_or_else(|| config.actions.iter().filter(|a|a.view==view)
-            .map(|a|json!({"id":a.id,"label":a.label,"kind":a.kind,"keys":a.keys,"icon":a.icon,"replacesOpen":a.replaces_open})).collect());
+            .map(|a|json!({"id":a.id,"label":a.label,"kind":a.kind,"keys":a.keys,"icon":a.icon,"replacesOpen":a.replaces_open,"inline":a.inline})).collect());
         Ok(json!({"title":title,"plugin":config.title,"uiLanguage":config.ui_language,"body":body(model.body),"status":model.status,
             "toolbar":model.toolbar.iter().map(|b|json!({"key":b.id,"label":b.label,"icon":b.icon,"enabled":b.enabled})).collect::<Vec<_>>(),
             "actions":actions,"fieldActions":config.field_actions,"contextButtons":config.context_buttons.get(view),"iconButtons":config.toolbar_icon_buttons.get(view),"toolbarGroups":config.toolbar_groups.get(view),"countLabel":config.count_labels.get(view),"activateExpandable":config.activate_expandable.iter().any(|v| v == view),

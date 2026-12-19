@@ -60,6 +60,12 @@ def assets(name):
             if driver.exists():
                 data[f'{script_name}.js'] = driver.read_text()
                 data['hub.html'] = data['hub.html'].replace('<script src="./legacy.js"></script>', f'<script src="./{script_name}.js"></script><script src="./legacy.js"></script>')
+    if name == 'gitlab':
+        # The merge request page (Details › Overview and Discussion) renders its own body kind.
+        for asset in ('gitlab-mr.js', 'gitlab-mr.css'):
+            data[asset] = (package/'web'/asset).read_text()
+        data['hub.html'] = data['hub.html'].replace('<script src="./hub.js">', '<script src="./gitlab-mr.js"></script><script src="./hub.js">')
+        data['hub.html'] = data['hub.html'].replace('<link rel="stylesheet" href="./hub.css">', '<link rel="stylesheet" href="./hub.css"><link rel="stylesheet" href="./gitlab-mr.css">')
     if name == 'symfony':
         # The Database tab reuses Laravel's workspace; plugins/laravel/web holds the one source.
         shared = ROOT/'plugins/laravel/web'
@@ -117,6 +123,7 @@ def config(manifest, package):
         actions.append(dict(view=menu['view'],id=command,label=menu.get('label',commands[command]),kind=match.group(1) if match else ''))
         if menu.get('replaces_open'): actions[-1]['replaces_open'] = True
         if menu.get('icon'): actions[-1]['icon'] = menu['icon']
+        if menu.get('inline'): actions[-1]['inline'] = True
     scope_policy = {
         'aritti.spring-initializr': (True, ['cli', 'prepare-import', 'open-reviewed-import']),
         'aritti.ideolog': (True, []),

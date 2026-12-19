@@ -175,6 +175,18 @@ category = "GitLab"
 when = "plugin.aritti.gitlab.mrSelected"
 
 [[contributes.commands]]
+id = "next-unresolved-thread"
+title = "GitLab: Next Unresolved Thread"
+category = "GitLab"
+when = "plugin.aritti.gitlab.mrSelected"
+
+[[contributes.commands]]
+id = "previous-unresolved-thread"
+title = "GitLab: Previous Unresolved Thread"
+category = "GitLab"
+when = "plugin.aritti.gitlab.mrSelected"
+
+[[contributes.commands]]
 id = "checkout-source-cli"
 title = "GitLab: Check Out Merge Request Source (glab)…"
 category = "GitLab"

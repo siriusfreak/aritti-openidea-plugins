@@ -476,8 +476,22 @@
           const icon=viewIcon(row.icon)||element("span",null,"view-icon");icon.setAttribute("aria-hidden","true");
           // The detail repeats under the label; hub.css shows it there only when the Details column is hidden (narrow docks).
           const text=element("span",null,"tree-text");text.append(label);
+          // Actions marked inline also sit on the row as icon buttons (shown on hover, focus or selection).
+          const inline=(state.model.actions || []).filter(action=>action.inline && action.icon && action.enabled !== false && (!action.kind || action.kind === row.key.split(":")[0]) && (!action.keys || action.keys.includes(row.key)));
           if(row.detail){const detail=element("span",row.detail,"tree-detail");detail.setAttribute("aria-hidden","true");text.append(detail);label.title=`${cell}\n${row.detail}`;}
-          line.append(toggle,icon,text);td.replaceChildren(line);
+          line.append(toggle,icon,text);
+          if(inline.length){
+            const tools=element("span",null,"row-inline-actions");
+            for(const action of inline){
+              const b=element("button",null,"ui-button ui-icon-button");b.type="button";b.title=action.label;b.setAttribute("aria-label",`${action.label}: ${row.label}`);b.tabIndex=-1;
+              const glyph=viewIcon(action.icon);if(glyph)b.append(glyph);
+              b.addEventListener("click",e=>{e.stopPropagation();if(current())send({op:"command",id:action.id,key:row.key});});
+              b.addEventListener("dblclick",e=>e.stopPropagation());
+              tools.append(b);
+            }
+            line.append(tools);
+          }
+          td.replaceChildren(line);
         }
         if (i === 1 && body.kind === "tree") {
           td.classList.add("tree-details");td.title=String(cell);
@@ -637,6 +651,20 @@
     state.cleanup=()=>{adapterCleanup?.();localeCleanup?.();};
     state.listeners.push(message=>{if(message === "end") $("content").scrollTop=$("content").scrollHeight;});
   }
+  // A body kind a plugin script registered (window.uiKitBodies[kind].mount(container, body, bridge)).
+  // Its actions go back as opaque messages, so the view must be listed in opaque_views.
+  function renderCustom(body) {
+    const renderer=window.uiKitBodies[body.kind];
+    const container=element("div",null,"custom-body");container.dataset.kind=body.kind;
+    $("content").replaceChildren(container);$("details").close();$("filters").hidden=true;setStatus(state.model.status || "");
+    const targetView=state.activeView,generation=state.generation;
+    const bridge={project:state.project,
+      send:value=>{if(state.generation !== generation || !window.openidea)return;openidea.postMessage(JSON.stringify({op:"opaque-message",message:JSON.stringify(value),channel:"ui-kit",frameId,clientLocale:window.uiKitI18n?.locale,sequence:0,targetView,project:state.project}));},
+      onMessage:callback=>state.listeners.push(message=>{if(state.generation === generation) callback(message);}),
+      icon:name=>viewIcon(name)};
+    try{state.cleanup=renderer.mount(container,body,bridge) || null;}
+    catch(error){$("content").replaceChildren(emptyState("error",tr("shared.loadFailed","Couldn't load this view"),String(error?.message || error)));}
+  }
   // Shared empty state: empty, no-match (reset), error (retry) and denied (permission + retry).
   function emptyState(variant,title,text,actionLabel,action) {
     const empty=element("div",null,"empty ui-empty");empty.dataset.state=variant;
@@ -667,6 +695,7 @@
     const body=state.model.body;state.generation++;state.listeners=[];$("filters").hidden=["form","html","message"].includes(body.kind);if(["form","html","message"].includes(body.kind))setStatus(state.model.status || "");
     if(body.kind === "form") renderForm(body);
     else if(body.kind === "html") renderHtml(body);
+    else if(window.uiKitBodies?.[body.kind]) renderCustom(body);
     else if(body.kind === "message") {$("content").replaceChildren(element("div",body.text,"empty ui-empty"));$("details").close();}
     else renderRows(body);
     $("content").dataset.ownerScope=contentScope();

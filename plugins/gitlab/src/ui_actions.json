@@ -1,3 +1,11 @@
 [
-  {"menu": "viewItem.context", "view": "merge-requests", "command": "checkout-merge-request", "when": "viewItemKind == mr", "label": "Check Out Branch", "icon": "branch"}
+  {
+    "menu": "viewItem.context",
+    "view": "merge-requests",
+    "command": "checkout-merge-request",
+    "when": "viewItemKind == mr",
+    "label": "Check Out Branch",
+    "icon": "branch",
+    "inline": true
+  }
 ]

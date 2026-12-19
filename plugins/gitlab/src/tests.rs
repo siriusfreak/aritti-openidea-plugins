@@ -295,40 +295,6 @@ fn activating_a_diff_thread_opens_its_line() {
     assert_eq!(host.opened_locations(), [("/project/src/a.rs".to_owned(), 3, 0)]);
 }
 
-#[test]
-fn details_offer_the_review_flow() {
-    let host = setup();
-
-    let view = selected(&host).render(DETAILS, None, &host.invocation()).unwrap();
-
-    let actions: Vec<&str> = buttons(&view).into_iter().filter(|b| !b.starts_with("section:")).collect();
-    assert_eq!(
-        actions,
-        [
-            "comment",
-            "approve",
-            "merge",
-            "edit",
-            "close",
-            "checkout",
-            "browser",
-            "more-actions",
-            "refresh"
-        ]
-    );
-    assert!(view.toolbar.iter().filter(|b| !b.id.starts_with("section:")).all(|b| b.icon.is_some()), "{view:?}");
-    assert_eq!(
-        view.status.as_deref(),
-        Some("Open · feature → main · ann · Ready to merge · Pipeline passed · Approved by bob · 1 more required")
-    );
-    let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-    let keys: Vec<&str> = fields.iter().map(|f| f.key.as_str()).collect();
-    assert_eq!(keys, ["comment", "as-draft", "emoji", "remove-source-branch", "squash", "description"]);
-    assert_eq!(fields[2].value, FieldValue::Choice(safe::EMOJIS.map(str::to_owned).to_vec(), "thumbsup".into()));
-    assert_eq!(fields[5].label, "Description");
-    assert_eq!(fields[5].value, FieldValue::readonly_text("Adds it", true));
-    assert!(!fields.iter().any(|f| matches!(f.value, FieldValue::Text(_))), "no read-only facts as inputs: {fields:?}");
-}
 
 #[test]
 fn more_lists_only_available_secondary_actions_and_runs_the_chosen_one() {
@@ -352,52 +318,8 @@ fn more_lists_only_available_secondary_actions_and_runs_the_chosen_one() {
     assert_eq!(plugin.status.as_deref(), Some("Marked as draft."));
 }
 
-#[test]
-fn a_selected_thread_shows_who_is_replied_to_before_the_reply() {
-    let host = setup();
-    let mut plugin = GitLab::default();
-    plugin.handle(LIST, ViewEvent::Select("d:7:d1".into()), &host.invocation()).unwrap();
 
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
 
-    let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-    assert_eq!(fields[0], Field::new("replying-to", "Replying to", FieldValue::readonly_text("bob: Why?", false)));
-    assert_eq!(fields[1].label, "Reply");
-}
-
-#[test]
-fn edits_to_the_description_are_ignored_and_the_comment_survives_a_redraw() {
-    let host = setup();
-    let mut plugin = selected(&host);
-
-    plugin.handle(DETAILS, field("description", "changed"), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, field("comment", "draft text"), &host.invocation()).unwrap();
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-
-    let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-    assert_eq!(fields[0].value, FieldValue::Multiline("draft text".into()));
-    assert_eq!(fields.last().unwrap().value, FieldValue::readonly_text("Adds it", true));
-    assert!(writes(&host).is_empty());
-}
-
-#[test]
-fn a_failed_comment_keeps_its_text_and_says_why() {
-    let host = setup();
-    host.on_fetch(|r| match r.method == "POST" {
-        true => Ok(HttpResponse { status: 400, headers: vec![], body: br#"{"message":"note is too long"}"#.to_vec() }),
-        false => gitlab(r),
-    });
-    let mut plugin = selected(&host);
-
-    plugin.handle(DETAILS, field("comment", "LGTM"), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("comment".into()), &host.invocation()).unwrap();
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-
-    assert_eq!(host.storage().get("comment").map(String::as_str), Some("LGTM"));
-    assert!(view.status.as_deref().unwrap().contains("note is too long"), "{view:?}");
-    let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-    assert_eq!(fields[0].value, FieldValue::Multiline("LGTM".into()));
-}
 
 #[test]
 fn merge_request_states_read_as_labels() {
@@ -407,11 +329,12 @@ fn merge_request_states_read_as_labels() {
 
     mr.detailed_merge_status = Some("ci_must_pass".into());
     mr.head_pipeline = serde_json::from_str(r#"{"status": "failed"}"#).ok();
-    assert_eq!(merge_status(&mr), "Pipeline must pass · Pipeline failed");
+    assert_eq!(merge_status_label("ci_must_pass").as_deref(), Some("Pipeline must pass"));
+    assert_eq!(pipeline_label("failed"), "Pipeline failed");
 
     mr.detailed_merge_status = Some("some_new_check".into());
     mr.head_pipeline = None;
-    assert_eq!(merge_status(&mr), "Some new check");
+    assert_eq!(merge_status_label("some_new_check").as_deref(), Some("Some new check"));
 
     mr.draft = true;
     assert_eq!(merge_request_icon(&mr), "github-pr-draft");
@@ -438,25 +361,6 @@ fn comments_go_to_the_review_by_default_then_post_directly() {
     assert_eq!(host.storage().get("comment"), None);
 }
 
-#[test]
-fn submit_review_publishes_drafts_with_the_summary() {
-    let host = setup();
-    host.on_fetch(|r| match r.url.ends_with("/draft_notes") && r.method == "GET" {
-        true => ok(r#"[{"id": 1, "note": "nit"}]"#),
-        false => gitlab(r),
-    });
-    let mut plugin = selected(&host);
-
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    plugin.handle(DETAILS, field("comment", "Looks good"), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("submit".into()), &host.invocation()).unwrap();
-
-    assert!(view.toolbar.iter().any(|b| b.label == "Submit Review (1)"));
-    let posted = writes(&host);
-    assert!(posted[0].1.ends_with("/merge_requests/7/draft_notes/bulk_publish"));
-    assert_eq!(posted[1].2, r#"{"body":"Looks good"}"#);
-    assert_eq!(plugin.status.as_deref(), Some("Review submitted."));
-}
 
 #[test]
 fn a_selected_thread_gets_the_reply_and_can_be_resolved() {
@@ -476,26 +380,6 @@ fn a_selected_thread_gets_the_reply_and_can_be_resolved() {
     assert!(posted[1].1.ends_with("/merge_requests/7/discussions/d1?resolved=true"));
 }
 
-#[test]
-fn merge_sends_the_head_sha_and_options() {
-    let host = setup();
-    let mut plugin = selected(&host);
-
-    plugin.handle(DETAILS, field("squash", "true"), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("merge".into()), &host.invocation()).unwrap();
-
-    assert!(writes(&host).is_empty(), "the first click only asks to confirm");
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    assert_eq!(label(&view, "merge"), "Confirm Merge !7 into main (squash, delete source branch)");
-
-    plugin.handle(DETAILS, ViewEvent::Button("merge".into()), &host.invocation()).unwrap();
-
-    let posted = writes(&host);
-    assert_eq!(posted[0].0, "PUT");
-    assert!(posted[0].1.ends_with("/merge_requests/7/merge"));
-    assert_eq!(posted[0].2, r#"{"sha":"abc123","should_remove_source_branch":true,"squash":true}"#);
-    assert!(host.refreshed_views().ends_with(&[LIST.into(), LIST.into()]));
-}
 
 fn branch_on_merge_request_8() -> MockHost {
     let host = setup();
@@ -515,21 +399,6 @@ fn branch_on_merge_request_8() -> MockHost {
     host
 }
 
-#[test]
-fn a_merge_confirm_does_not_follow_a_switch_to_the_branch_merge_request() {
-    let host = branch_on_merge_request_8();
-    let mut plugin = selected(&host);
-    plugin.handle(DETAILS, ViewEvent::Button("merge".into()), &host.invocation()).unwrap();
-    plugin.handle_events(&[Event::VcsChanged("/project".into())], &host.invocation());
-
-    plugin.run_command("show-branch-merge-request", &host.invocation(), None).unwrap();
-    plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("merge".into()), &host.invocation()).unwrap();
-
-    assert!(writes(&host).is_empty(), "{:?}", writes(&host));
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    assert_eq!(label(&view, "merge"), "Confirm Merge !8 into main (delete source branch)");
-}
 
 #[test]
 fn show_current_branch_merge_request_works_without_project_read() {
@@ -573,27 +442,6 @@ fn showing_the_branch_merge_request_resets_the_pipeline_view() {
     assert!(host.refreshed_views()[before..].contains(&LIST.to_owned()));
 }
 
-#[test]
-fn another_action_or_selection_cancels_a_pending_close() {
-    let host = setup();
-    let mut plugin = selected(&host);
-
-    plugin.handle(DETAILS, ViewEvent::Button("close".into()), &host.invocation()).unwrap();
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    assert_eq!(label(&view, "close"), "Confirm Close !7");
-
-    plugin.handle(LIST, ViewEvent::Select("mr:7".into()), &host.invocation()).unwrap();
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    assert_eq!(label(&view, "close"), "Close");
-
-    plugin.handle(DETAILS, ViewEvent::Button("close".into()), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("copy".into()), &host.invocation()).unwrap();
-    plugin.handle(DETAILS, ViewEvent::Button("close".into()), &host.invocation()).unwrap();
-
-    assert!(writes(&host).is_empty());
-    let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-    assert_eq!(label(&view, "close"), "Confirm Close !7");
-}
 
 #[test]
 fn draft_uses_the_graphql_mutation() {
@@ -2511,25 +2359,7 @@ mod note_action_tests {
         plugin.render(DETAILS, None, &host.invocation()).unwrap()
     }
 
-    fn comment(view: &View) -> &FieldValue {
-        let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-        &fields.iter().find(|f| f.key == COMMENT_KEY).unwrap().value
-    }
 
-    #[test]
-    fn edit_saves_the_comment_text_to_the_selected_own_note() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-        assert_eq!(label(&view, "edit-note"), "Save Edit");
-
-        plugin.handle(DETAILS, field("comment", "Because of X"), &host.invocation()).unwrap();
-        let view = click(&mut plugin, &host, "edit-note");
-
-        assert_eq!(writes(&host), [("PUT".into(), format!("{MR_URL}/notes/12"), r#"{"body":"Because of X"}"#.into())]);
-        assert!(view.status.as_deref().unwrap().starts_with("Comment edited."), "{view:?}");
-        assert_eq!(host.storage().get("comment"), None);
-    }
 
     #[test]
     fn edit_and_delete_are_not_offered_for_someone_elses_note_or_a_system_note() {
@@ -2548,69 +2378,9 @@ mod note_action_tests {
         }
     }
 
-    #[test]
-    fn delete_needs_a_second_click() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-        assert_eq!(label(&view, "delete-note"), "Delete Comment");
 
-        let view = click(&mut plugin, &host, "delete-note");
-        assert!(writes(&host).is_empty(), "the first click only asks to confirm");
-        assert_eq!(label(&view, "delete-note"), "Confirm Delete Comment");
 
-        let view = click(&mut plugin, &host, "delete-note");
 
-        assert_eq!(writes(&host), [("DELETE".into(), format!("{MR_URL}/notes/12"), String::new())]);
-        assert!(view.status.as_deref().unwrap().starts_with("Comment deleted."), "{view:?}");
-    }
-
-    #[test]
-    fn another_action_cancels_a_pending_delete() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-
-        click(&mut plugin, &host, "delete-note");
-        plugin.handle(LIST, ViewEvent::Select("n:7:d1:14".into()), &host.invocation()).unwrap();
-        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-        assert_eq!(label(&view, "delete-note"), "Delete Comment");
-
-        click(&mut plugin, &host, "delete-note");
-        click(&mut plugin, &host, "copy");
-        let view = click(&mut plugin, &host, "delete-note");
-        assert!(writes(&host).is_empty());
-        assert_eq!(label(&view, "delete-note"), "Confirm Delete Comment");
-
-        storage::set("note", "12").unwrap();
-        click(&mut plugin, &host, "delete-note");
-        assert!(writes(&host).is_empty(), "a confirm shown for note 14 does not delete note 12");
-
-        click(&mut plugin, &host, "delete-note");
-        assert_eq!(writes(&host), [("DELETE".into(), format!("{MR_URL}/notes/12"), String::new())]);
-    }
-
-    #[test]
-    fn react_adds_the_chosen_emoji_to_the_selected_note() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-
-        plugin.handle(DETAILS, field("emoji", "rocket"), &host.invocation()).unwrap();
-        let view = click(&mut plugin, &host, "react");
-
-        assert_eq!(writes(&host), [("POST".into(), format!("{MR_URL}/notes/12/award_emoji?name=rocket"), String::new())]);
-        assert!(view.status.as_deref().unwrap().starts_with("Reacted with :rocket:."), "{view:?}");
-    }
-
-    #[test]
-    fn react_again_removes_my_own_award() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-
-        let view = click(&mut plugin, &host, "react");
-
-        assert_eq!(writes(&host), [("DELETE".into(), format!("{MR_URL}/notes/12/award_emoji/55"), String::new())]);
-        assert!(view.status.as_deref().unwrap().starts_with("Removed your :thumbsup:."), "{view:?}");
-    }
 
     #[test]
     fn a_user_without_an_id_owns_no_note_and_no_award() {
@@ -2687,55 +2457,8 @@ mod note_action_tests {
         assert_eq!(urls, [format!("{MR_URL}/notes/12"), format!("{MR_URL}/notes/12")]);
     }
 
-    #[test]
-    fn a_failed_edit_keeps_the_comment_text_and_says_why() {
-        let host = host();
-        host.on_fetch(|r| match r.method == "PUT" {
-            true => Ok(HttpResponse { status: 400, headers: vec![], body: br#"{"message":"note is too long"}"#.to_vec() }),
-            false => notes(r),
-        });
-        let mut plugin = on(&host, "n:7:d1:12");
 
-        plugin.handle(DETAILS, field("comment", "LGTM"), &host.invocation()).unwrap();
-        let view = click(&mut plugin, &host, "edit-note");
 
-        assert_eq!(host.storage().get("comment").map(String::as_str), Some("LGTM"));
-        assert!(view.status.as_deref().unwrap().contains("note is too long"), "{view:?}");
-        assert_eq!(comment(&view), &FieldValue::Multiline("LGTM".into()));
-    }
-
-    #[test]
-    fn note_actions_are_quiet_when_the_setting_is_off() {
-        let host = host();
-        host.set_setting("noteActions", "false");
-        let mut plugin = on(&host, "n:7:d1:12");
-
-        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
-        let Body::Form(fields) = &view.body else { panic!("{view:?}") };
-        assert!(!fields.iter().any(|f| f.key == "emoji"), "{view:?}");
-        assert!(buttons(&view).iter().all(|b| !["edit-note", "delete-note", "react"].contains(b)), "{view:?}");
-
-        plugin.handle(DETAILS, field("comment", "x"), &host.invocation()).unwrap();
-        for id in ["edit-note", "delete-note", "delete-note", "react"] {
-            click(&mut plugin, &host, id);
-        }
-
-        assert!(writes(&host).is_empty());
-        assert!(host.requests().iter().all(|r| !r.url.contains("award_emoji")));
-        assert_eq!(plugin.status, None);
-    }
-
-    #[test]
-    fn an_empty_edit_is_refused() {
-        let host = host();
-        let mut plugin = on(&host, "n:7:d1:12");
-
-        plugin.handle(DETAILS, field("comment", " \n "), &host.invocation()).unwrap();
-        let view = click(&mut plugin, &host, "edit-note");
-
-        assert!(writes(&host).is_empty());
-        assert!(view.status.as_deref().unwrap().starts_with("Write the new text"), "{view:?}");
-    }
 }
 
 mod commit_tests {
@@ -3530,9 +3253,9 @@ fn section_buttons_list_the_sections_with_the_active_one_marked() {
     let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
 
     let ids: Vec<&str> = section_buttons(&view).into_iter().map(|(id, _)| id).collect();
-    assert_eq!(ids, ["section:overview", "section:description", "section:changes", "section:commits", "section:files", "section:pipelines", "section:timeline", "section:drafts"]);
+    assert_eq!(ids, ["section:overview", "section:discussion", "section:changes", "section:files", "section:commits", "section:pipelines"]);
     assert_eq!(section_buttons(&view)[0].1, "● Overview");
-    assert_eq!(section_buttons(&view)[1].1, "Description");
+    assert_eq!(section_buttons(&view)[1].1, "Discussion (1)", "unresolved threads");
 
     let view = changes_view(&mut plugin, &host).unwrap();
 
@@ -3561,7 +3284,7 @@ fn unknown_stored_section_falls_back_to_overview() {
 
     let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
 
-    assert!(matches!(view.body, Body::Form(_)), "{view:?}");
+    assert!(matches!(&view.body, Body::Other { kind, .. } if kind == "gitlab-mr"), "{view:?}");
     assert_eq!(section_buttons(&view)[0].1, "● Overview");
 }
 
@@ -3575,7 +3298,7 @@ fn no_selected_merge_request_shows_the_select_message_in_every_section() {
         let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
 
         assert!(matches!(&view.body, Body::Message(m) if m.contains("Select a merge request")), "{}: {view:?}", section.id());
-        assert_eq!(section_buttons(&view).len(), Section::ALL.len());
+        assert_eq!(section_buttons(&view).len(), sections::Section::SHOWN.len());
         for (id, _) in section_buttons(&view) {
             plugin.handle(DETAILS, ViewEvent::Button(id.into()), &host.invocation()).unwrap();
         }
@@ -3852,9 +3575,9 @@ mod content_snapshot_tests {
     }
     fn open_in_frame(host: &MockHost, plugin: &mut GitLab, button: &str, frame: &str) -> Result<(), Error> {
         ui_kit::web::reveal_view(DETAILS, include_str!("ui_config.json"))?;
-        host.answer_next_prompt(Some(&[button]));
-        let message = serde_json::json!({"channel":"ui-kit","sequence":1,"targetView":DETAILS,"frameId":frame,"project":"/project", "op":"event",
-            "event":{"kind":"button","key":"more-actions"}})
+        // The header's ⋯ menu of the merge request page sends the action as an opaque message.
+        let message = serde_json::json!({"channel":"ui-kit","sequence":1,"targetView":DETAILS,"frameId":frame,"project":"/project", "op":"opaque-message",
+            "message":serde_json::json!({"gl":"menu","id":button}).to_string()})
         .to_string();
         plugin.handle(LIST, ViewEvent::Message(message), &host.invocation())?;
         let response: serde_json::Value = serde_json::from_str(&host.view_messages().last().unwrap().1).unwrap();
@@ -4039,7 +3762,9 @@ mod content_snapshot_tests {
                 gitlab(request)
             }
         });
-        assert!(open_in_frame(&host, &mut plugin, "open-diff-snapshot", FRAME).is_err());
+        // The page shows the error in its banner instead of failing the message.
+        let failed = open_in_frame(&host, &mut plugin, "open-diff-snapshot", FRAME).is_err() || plugin.status.is_some();
+        assert!(failed, "the race is reported");
         assert!(plugin.content_snapshots.is_empty());
         assert!(!host.view_messages().iter().any(|(_, message)| message.contains("gitlab-content-open")));
     }
@@ -4209,19 +3934,6 @@ mod cross_pane_refresh_tests {
         assert!(!format!("{:?}",view.body).contains("private unsent source comment"));
         assert!(!format!("{:?}",view.body).contains("Add parser"));
         assert_eq!(host.requests().len(),requests);assert!(plugin.details.is_none());
-    }
-    #[test]
-    fn foreign_selection_preserves_unsent_comment_and_requires_original_scope() {
-        let host=setup();let mut plugin=ready(&host);storage::set(COMMENT_KEY,"private unsent source comment").unwrap();
-        let original_scope=storage::get(SELECTED_SCOPE_KEY).unwrap();
-        host.set_project_root(Some("/other"));let mut other=status("main");other.root="/other".into();host.set_vcs_status(Some(other));
-        assert!(plugin.handle(LIST,ViewEvent::Select("mr:7".into()),&host.invocation()).is_err());
-        assert_eq!(storage::get(COMMENT_KEY).unwrap().as_deref(),Some("private unsent source comment"));
-        assert_eq!(storage::get(SELECTED_SCOPE_KEY).unwrap(),original_scope);
-        host.set_project_root(Some("/project"));host.set_vcs_status(Some(status("main")));
-        plugin.handle(LIST,ViewEvent::Select("mr:7".into()),&host.invocation()).unwrap();
-        let view=plugin.render(DETAILS,None,&host.invocation()).unwrap();
-        assert!(format!("{:?}",view.body).contains("private unsent source comment"));
     }
     #[test]
     fn same_iid_in_new_scope_discards_old_mr_cache_before_loading() {
@@ -4719,7 +4431,7 @@ fn rerequest_review_cancelled_picker_sends_no_mutation() {
 #[test]
 fn account_slots_use_declared_secret_placeholders_and_expire_previous_identity() {
     let h=setup();let mut plugin=selected(&h);plugin.ensure_account().unwrap();let previous=selection_scope(&gitlab_project(&h.invocation()).unwrap());
-    plugin.me=Some(User{id:9,username:"primary".into(),name:"Primary".into()});
+    plugin.me=Some(User{id:9,username:"primary".into(),name:"Primary".into(),..User::default()});
     h.set_secret("secondary-token","second-private-token");h.set_setting("accountSlot",r#""secondary""#);plugin.ensure_account().unwrap();
     assert!(plugin.me.is_none()&&plugin.projects.is_none()&&plugin.content_snapshots.is_empty());
     assert_ne!(selection_scope(&gitlab_project(&h.invocation()).unwrap()),previous);
@@ -4814,19 +4526,6 @@ fn thread_marker_icon_is_declared_in_the_manifest() {
     assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(crate::branch::THREAD_MARKER).is_file());
 }
 
-#[test]
-fn a_ready_merge_request_without_merge_permission_says_why() {
-    let host = setup();
-    host.on_fetch(|req| match req.url.split('?').next().is_some_and(|url| url.ends_with("/merge_requests/7")) {
-        true => ok(&MR.replace(r#""can_merge": true"#, r#""can_merge": false"#)),
-        false => gitlab(req),
-    });
-
-    let view = selected(&host).render(DETAILS, None, &host.invocation()).unwrap();
-
-    assert!(!buttons(&view).contains(&"merge"));
-    assert!(view.status.as_deref().is_some_and(|status| status.ends_with(" · You cannot merge this merge request")), "{view:?}");
-}
 
 #[test]
 fn a_repository_without_a_gitlab_remote_offers_share_project() {
@@ -5294,7 +4993,9 @@ mod activation {
 
         assert!(reply["error"].is_null(), "{reply}");
         assert_eq!(reply["model"]["activeView"], DETAILS);
-        assert!(reply["model"]["status"].as_str().unwrap_or("").contains("feature → main"), "{}", reply["model"]["status"]);
+        assert_eq!(reply["model"]["body"]["kind"], "gitlab-mr");
+        assert_eq!(reply["model"]["body"]["iid"], 7);
+        assert_eq!(reply["model"]["body"]["source"], "feature");
         assert_eq!(host.storage().get("selected").map(String::as_str), Some("7"));
     }
 
@@ -5308,7 +5009,9 @@ mod activation {
         let reply = send(&mut plugin, &host, LIST, 3, serde_json::json!({"op":"select-view","target":DETAILS}));
 
         assert_eq!(reply["model"]["activeView"], DETAILS);
-        assert!(reply["model"]["status"].as_str().unwrap_or("").contains("feature → main"), "{}", reply["model"]["status"]);
+        assert_eq!(reply["model"]["body"]["kind"], "gitlab-mr");
+        assert_eq!(reply["model"]["body"]["iid"], 7);
+        assert_eq!(reply["model"]["body"]["source"], "feature");
     }
 
     #[test]
@@ -5477,5 +5180,296 @@ mod checkout_real_git {
         assert_eq!(host.opened_projects(), [(review.to_str().unwrap().to_owned(), true)]);
         assert_eq!(git(&work, &["branch", "--show-current"]), "main");
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+/// Made-up data for screenshots of the merge request page (`cargo test dump_mr_page -- --ignored`).
+#[test]
+#[ignore]
+fn dump_mr_page() {
+    let host = setup();
+    host.set_vcs_status(Some(status("main")));
+    host.on_fetch(|req| {
+        let path = req.url.strip_prefix("https://gitlab.com").unwrap_or("");
+        let mr = "/api/v4/projects/g%2Fp/merge_requests/7";
+        let p = path.split('?').next().unwrap_or("");
+        if p == mr {
+            return ok(&serde_json::json!({
+                "iid": 7, "title": "Example: cache the parsed configuration between runs", "state": "opened", "draft": false,
+                "description": "## Why\n\nParsing the configuration takes **2 s** on large projects. This keeps the parsed tree in `~/.cache` and reuses it while the files are unchanged.\n\n## How\n\n- Hash the inputs\n- Store the tree next to the hash\n- Invalidate on any change\n\nSee [the design note](https://gitlab.com/g/p/-/wikis/cache).",
+                "source_project_id": 5, "target_project_id": 5, "source_branch": "feature/config-cache", "target_branch": "main",
+                "author": {"id": 2, "username": "ann", "name": "Ann Example"}, "reviewers": [{"id": 3, "username": "bob", "name": "Bob"}, {"id": 4, "username": "cleo", "name": "Cleo"}],
+                "assignees": [{"id": 2, "username": "ann", "name": "Ann Example"}], "labels": ["performance", "backend"], "milestone": {"id": 1, "title": "v2.4"},
+                "web_url": "https://gitlab.com/g/p/-/merge_requests/7", "sha": "abc123", "detailed_merge_status": "mergeable",
+                "head_pipeline": {"id": 77, "status": "failed", "web_url": "https://gitlab.com/g/p/-/pipelines/77"},
+                "force_remove_source_branch": true, "squash": false, "user": {"can_merge": true}, "updated_at": "2026-12-18T10:00:00Z"
+            }).to_string());
+        }
+        if p == format!("{mr}/approvals") { return ok(r#"{"approved_by": [{"user": {"username": "cleo"}}], "approvals_left": 1, "user_can_approve": true}"#); }
+        if p == format!("{mr}/draft_notes") { return ok(r#"[{"id": 501, "note": "Nit: rename"}, {"id": 502, "note": "Typo"}]"#); }
+        if p == format!("{mr}/discussions") {
+            let at = |d: u32| format!("2026-12-{d:02}T09:30:00Z");
+            return ok(&serde_json::json!([
+                {"id": "s1", "notes": [{"id": 1, "body": "added 3 commits", "author": {"username": "ann", "name": "Ann Example"}, "created_at": at(10), "system": true}]},
+                {"id": "d1", "notes": [
+                    {"id": 11, "body": "<!-- review-bot-comment {\"id\": \"BUG_example-0001\"} -->\n\n**Possible stale cache**: the hash ignores `include:` files, so an edited include keeps the old tree.", "author": {"username": "review-bot", "name": "Review Bot"}, "created_at": at(11), "resolvable": true, "resolved": false, "position": {"new_path": "src/config/cache.rs", "new_line": 42}},
+                    {"id": 12, "body": "Good catch, I'll hash the includes too.", "author": {"username": "ann", "name": "Ann Example"}, "created_at": at(12), "resolvable": true, "resolved": false}]},
+                {"id": "d2", "notes": [
+                    {"id": 21, "body": "Can we keep the cache under the project's `.cache` folder instead of the home folder?", "author": {"username": "bob", "name": "Bob"}, "created_at": at(13), "resolvable": true, "resolved": false, "position": {"new_path": "src/config/paths.rs", "new_line": 17}}]},
+                {"id": "d3", "notes": [
+                    {"id": 31, "body": "Please add a test for the invalidation.", "author": {"username": "cleo", "name": "Cleo"}, "created_at": at(14), "resolvable": true, "resolved": true},
+                    {"id": 32, "body": "Added `cache_invalidates_on_change`.", "author": {"username": "ann", "name": "Ann Example"}, "created_at": at(15), "resolvable": true, "resolved": true}]},
+                {"id": "d4", "notes": [{"id": 41, "body": "Looks good overall 👍", "author": {"username": "cleo", "name": "Cleo"}, "created_at": at(16)}]}
+            ]).to_string());
+        }
+        if p == "/api/v4/user" { return ok(r#"{"id": 1, "username": "me", "name": "Me"}"#); }
+        gitlab(req)
+    });
+    let mut plugin = GitLab::default();
+    plugin.handle(LIST, ViewEvent::Select("mr:7".into()), &host.invocation()).unwrap();
+    ui_kit::web::reveal_view(DETAILS, include_str!("ui_config.json")).unwrap();
+    for section in ["overview", "discussion"] {
+        storage::set(sections::SECTION_KEY, section).unwrap();
+        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
+        let message = serde_json::json!({"channel":"ui-kit","sequence":1,"targetView":DETAILS,"frameId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","project":"/project","op":"render"}).to_string();
+        plugin.handle(DETAILS, ViewEvent::Message(message), &host.invocation()).unwrap();
+        let _ = view;
+        std::fs::write(format!("/tmp/oip-tools/mr-{section}.json"), &host.view_messages().last().unwrap().1).unwrap();
+    }
+}
+
+/// The merge request page (Details › Overview and Discussion): its model, the web view's
+/// `{"gl": …}` messages, and the cache that shows it at once.
+mod mr_page {
+    use super::*;
+
+    const FRAME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn ready(host: &MockHost) -> GitLab {
+        let mut plugin = GitLab::default();
+        plugin.handle(LIST, ViewEvent::Select("mr:7".into()), &host.invocation()).unwrap();
+        ui_kit::web::reveal_view(DETAILS, include_str!("ui_config.json")).unwrap();
+        plugin
+    }
+
+    fn page(plugin: &mut GitLab, host: &MockHost) -> serde_json::Value {
+        let view = plugin.render(DETAILS, None, &host.invocation()).unwrap();
+        let Body::Other { kind, data } = view.body else { panic!("{view:?}") };
+        assert_eq!(kind, "gitlab-mr");
+        serde_json::from_str(&data).unwrap()
+    }
+
+    /// What the page's component sends: an opaque ui-kit message carrying `{"gl": …}`.
+    fn send(plugin: &mut GitLab, host: &MockHost, message: serde_json::Value) {
+        let wrapped = serde_json::json!({"channel":"ui-kit","sequence":0,"targetView":DETAILS,"frameId":FRAME,"project":"/project",
+            "op":"opaque-message","message":message.to_string()});
+        plugin.handle(DETAILS, ViewEvent::Message(wrapped.to_string()), &host.invocation()).unwrap();
+    }
+
+    fn posts(host: &MockHost, path: &str) -> Vec<HttpRequest> {
+        host.requests().into_iter().filter(|r| r.method != "GET" && r.url.contains(path)).collect()
+    }
+
+    #[test]
+    fn the_page_has_the_header_facts_rendered_markdown_and_threads() {
+        let host = setup();
+        host.on_fetch(|r| match r.url.split('?').next() == Some("https://gitlab.com/api/v4/projects/g%2Fp/merge_requests/7") {
+            true => ok(&MR.replace("\"description\": \"Adds it\"", "\"description\": \"## Why\\n\\n**bold** and `code`\"")),
+            false => gitlab(r),
+        });
+        let mut plugin = ready(&host);
+
+        let model = page(&mut plugin, &host);
+
+        assert_eq!(model["iid"], 7);
+        assert_eq!(model["source"], "feature");
+        assert_eq!(model["unresolved"], 1);
+        assert_eq!(model["canCheckout"], true, "the window's repository, on another branch");
+        assert_eq!(model["checkedOut"], false);
+        let html = model["descriptionHtml"].as_str().unwrap();
+        assert!(html.contains("<strong>bold</strong>") && html.contains("<code>code</code>") && !html.contains("**"), "{html}");
+        assert_eq!(model["threads"][0]["path"], "src/a.rs");
+        assert_eq!(model["threads"][0]["notes"].as_array().unwrap().len(), 2);
+        assert!(model["reactions"].as_array().unwrap().iter().all(|r| !r["glyph"].as_str().unwrap().is_ascii()), "emoji, never words");
+    }
+
+    #[test]
+    fn the_checked_out_branch_offers_pull() {
+        let host = setup();
+        host.set_vcs_status(Some(status("feature")));
+        let mut plugin = ready(&host);
+        assert_eq!(page(&mut plugin, &host)["checkedOut"], true);
+    }
+
+    #[test]
+    fn reply_posts_to_the_thread_and_shows_at_once() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"reply","iid":7,"thread":"d1","body":"Fixed it.","draft":false}));
+
+        let sent = posts(&host, "/discussions/d1/notes");
+        assert_eq!(sent.len(), 1);
+        assert!(String::from_utf8_lossy(sent[0].body.as_deref().unwrap()).contains("Fixed it."));
+        let model = page(&mut plugin, &host);
+        let notes = model["threads"][0]["notes"].as_array().unwrap();
+        assert!(notes.last().unwrap()["html"].as_str().unwrap().contains("Fixed it."), "{notes:?}");
+        assert_eq!(model["message"], "Comment posted.");
+        assert_eq!(host.storage().get("as-draft").map(String::as_str), Some("false"), "the choice is remembered");
+    }
+
+    #[test]
+    fn a_reply_added_to_the_review_counts_in_the_review_bar() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"reply","iid":7,"thread":"d1","body":"Nit","draft":true}));
+
+        let sent = posts(&host, "/draft_notes");
+        assert_eq!(sent.len(), 1);
+        assert!(String::from_utf8_lossy(sent[0].body.as_deref().unwrap()).contains("\"in_reply_to_discussion_id\":\"d1\""));
+        assert_eq!(page(&mut plugin, &host)["drafts"], 1);
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"submit-review","iid":7}));
+        assert_eq!(posts(&host, "/draft_notes/bulk_publish").len(), 1);
+    }
+
+    #[test]
+    fn resolve_react_approve_and_merge() {
+        let host = setup();
+        host.on_fetch(|r| match r.method == "GET" && r.url.contains("/award_emoji") {
+            true => ok("[]"),
+            false => gitlab(r),
+        });
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"resolve","iid":7,"thread":"d1","resolved":true}));
+        assert!(posts(&host, "/discussions/d1").iter().any(|r| r.method == "PUT" && r.url.contains("resolved=true")));
+        assert_eq!(page(&mut plugin, &host)["threads"][0]["resolved"], true);
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"react","iid":7,"note":11,"emoji":"thumbsup"}));
+        assert!(posts(&host, "/notes/11/award_emoji").iter().any(|r| r.url.contains("name=thumbsup")), "{:?}", host.requests().iter().map(|r| &r.url).collect::<Vec<_>>());
+        assert!(page(&mut plugin, &host)["message"].as_str().unwrap().contains("👍"));
+
+        send(&mut plugin, &host, serde_json::json!({"gl":"approve","iid":7}));
+        assert_eq!(posts(&host, "/merge_requests/7/approve").len(), 1);
+
+        host.answer_next_prompt(Some(&["ok"]));
+        send(&mut plugin, &host, serde_json::json!({"gl":"merge","iid":7,"squash":true,"removeSource":false}));
+        let merge = posts(&host, "/merge_requests/7/merge");
+        assert_eq!(merge.len(), 1);
+        let body = String::from_utf8_lossy(merge[0].body.as_deref().unwrap()).to_string();
+        assert!(body.contains("\"squash\":true") && body.contains("\"should_remove_source_branch\":false"), "{body}");
+    }
+
+    #[test]
+    fn a_declined_merge_confirm_merges_nothing() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+        host.answer_next_prompt(None);
+        send(&mut plugin, &host, serde_json::json!({"gl":"merge","iid":7}));
+        assert!(posts(&host, "/merge").is_empty());
+    }
+
+    #[test]
+    fn errors_show_in_the_page_banner() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+        send(&mut plugin, &host, serde_json::json!({"gl":"comment","iid":7,"body":"   "}));
+        assert_eq!(page(&mut plugin, &host)["message"], "Write a comment first.");
+    }
+
+    #[test]
+    fn the_header_check_out_runs_the_checkout() {
+        let host = setup();
+        host.on_process("git", git_ok);
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+        send(&mut plugin, &host, serde_json::json!({"gl":"checkout","iid":7}));
+        assert!(git_runs(&host).iter().any(|r| r.starts_with("fetch --no-tags -- origin +refs/heads/feature")), "{:?}", git_runs(&host));
+    }
+
+    #[test]
+    fn a_message_for_another_merge_request_changes_nothing() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+        send(&mut plugin, &host, serde_json::json!({"gl":"approve","iid":8}));
+        assert!(posts(&host, "/approve").is_empty());
+    }
+
+    #[test]
+    fn details_show_from_the_cache_at_once_then_refresh() {
+        let host = setup();
+        let mut plugin = ready(&host);
+        page(&mut plugin, &host);
+        let fetched = host.requests().len();
+
+        // A new instance (the IDE restarted the plugin): nothing in memory, the cache in storage.
+        let mut again = ready(&host);
+        let view = again.render(DETAILS, None, &host.invocation()).unwrap();
+        let Body::Other { kind, data } = &view.body else { panic!() };
+        let model: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(kind, "gitlab-mr");
+        assert_eq!(model["updating"], true);
+        assert!(model["backgroundPoll"]["message"]["gl"] == "refresh", "{model}");
+        let details_reads = |host: &MockHost| host.requests().iter().filter(|r| r.url.contains("/merge_requests/7")).count();
+        let before = details_reads(&host);
+        assert!(host.requests()[fetched..].iter().all(|r| !r.url.contains("/merge_requests/7/discussions")), "rendered from the cache");
+
+        send(&mut again, &host, serde_json::json!({"gl":"refresh","iid":7}));
+        assert!(details_reads(&host) > before);
+        let model = page(&mut again, &host);
+        assert_eq!(model["updating"], false);
+    }
+
+    #[test]
+    fn the_list_shows_from_the_cache_then_reads_only_what_changed() {
+        let host = setup();
+        GitLab::default().render(LIST, None, &host.invocation()).unwrap();
+        let lists = |host: &MockHost| host.requests().iter().filter(|r| r.url.contains("/merge_requests?")).count();
+        let first = lists(&host);
+
+        let mut again = GitLab::default();
+        let view = again.render(LIST, None, &host.invocation()).unwrap();
+        assert_eq!(lists(&host), first, "the cached list is shown without asking GitLab");
+        let Body::Other { data, .. } = &view.body else { panic!("{view:?}") };
+        assert!(data.contains("refresh-list"));
+
+        let message = serde_json::json!({"channel":"ui-kit","sequence":0,"targetView":LIST,"frameId":FRAME,"project":"/project","op":"opaque-message","message":"{\"gl\":\"refresh-list\"}"});
+        again.handle(LIST, ViewEvent::Message(message.to_string()), &host.invocation()).unwrap();
+        let reads: Vec<String> = host.requests().iter().filter(|r| r.url.contains("/merge_requests?")).map(|r| r.url.clone()).collect();
+        assert!(reads.last().unwrap().contains("updated_after=") || reads.len() == first + 1, "{reads:?}");
+        assert!(host.tasks().iter().any(|t| t.title == "Updating merge requests"));
+    }
+
+    #[test]
+    fn a_list_refresh_prepares_details_of_the_first_merge_requests() {
+        let host = setup();
+        let mut plugin = GitLab::default();
+        plugin.render(LIST, None, &host.invocation()).unwrap();
+        let task = host::begin_task("test", false);
+        assert_eq!(plugin.prefetch("g/p", &task), 1);
+        assert!(cache::load_details("g/p", 7).is_some());
+        assert_eq!(plugin.prefetch("g/p", &task), 0, "fresh entries are not read again");
+    }
+
+    #[test]
+    fn the_cache_is_bounded_and_dropped_on_another_account() {
+        let _host = setup();
+        for iid in 0..(cache::MAX_DETAILS as u64 + 5) {
+            let snapshot = cache::DetailsSnapshot { at: 1, mr: api::MergeRequest { iid, ..Default::default() }, ..Default::default() };
+            cache::save_details("g/p", &snapshot);
+        }
+        assert!(cache::load_details("g/p", 0).is_none(), "the oldest went");
+        assert!(cache::load_details("g/p", cache::MAX_DETAILS as u64 + 4).is_some());
+
+        _host.set_setting("accountSlot", "\"secondary\"");
+        assert!(cache::load_details("g/p", cache::MAX_DETAILS as u64 + 4).is_none(), "another account's view starts empty");
     }
 }

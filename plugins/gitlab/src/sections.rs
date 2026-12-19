@@ -7,6 +7,7 @@ const BUTTON_PREFIX: &str = "section:";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Overview,
+    Discussion,
     Description,
     Changes,
     Commits,
@@ -17,11 +18,15 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [Section::Overview, Section::Description, Section::Changes, Section::Commits, Section::Files, Section::Pipelines, Section::Timeline, Section::Drafts];
+    pub const ALL: [Section; 9] = [Section::Overview, Section::Discussion, Section::Changes, Section::Files, Section::Commits, Section::Pipelines, Section::Description, Section::Timeline, Section::Drafts];
+    /// The tabs Details shows; Description and Timeline live in Overview and Discussion now, and
+    /// pending review comments in the review bar.
+    pub const SHOWN: [Section; 6] = [Section::Overview, Section::Discussion, Section::Changes, Section::Files, Section::Commits, Section::Pipelines];
 
     pub fn id(self) -> &'static str {
         match self {
             Section::Overview => "overview",
+            Section::Discussion => "discussion",
             Section::Description => "description",
             Section::Changes => "changes",
             Section::Commits => "commits",
@@ -35,6 +40,7 @@ impl Section {
     pub fn label(self) -> &'static str {
         match self {
             Section::Overview => "Overview",
+            Section::Discussion => "Discussion",
             Section::Description => "Description",
             Section::Changes => "Changes",
             Section::Commits => "Commits",
@@ -69,11 +75,13 @@ pub struct Badges {
     pub commits: Option<usize>,
     pub files: Option<usize>,
     pub pipeline: Option<String>,
+    /// Unresolved threads, for the Discussion tab.
+    pub threads: Option<String>,
 }
 
 fn button_label(section: Section, active: bool, badges: &Badges) -> String {
     let badge = match section {
-        Section::Overview | Section::Description | Section::Timeline | Section::Drafts => None,
+        Section::Overview | Section::Discussion | Section::Description | Section::Timeline | Section::Drafts => badges.threads.clone().filter(|_| section == Section::Discussion),
         Section::Changes => badges.changes.map(|n| n.to_string()),
         Section::Commits => badges.commits.map(|n| n.to_string()),
         Section::Files => badges.files.map(|n| n.to_string()),
@@ -88,7 +96,7 @@ fn button_label(section: Section, active: bool, badges: &Badges) -> String {
 }
 
 pub fn with_sections(mut view: View, active: Section, badges: &Badges) -> View {
-    let mut toolbar: Vec<Button> = Section::ALL
+    let mut toolbar: Vec<Button> = Section::SHOWN
         .into_iter()
         .map(|s| Button::new(&format!("{BUTTON_PREFIX}{}", s.id()), &button_label(s, s == active, badges)))
         .collect();

@@ -289,11 +289,13 @@ mod tests {
                 id: 2,
                 username: "ann".into(),
                 name: "Ann".into(),
+                ..User::default()
             },
             User {
                 id: 3,
                 username: "bob".into(),
                 name: "Bob".into(),
+                ..User::default()
             },
         ];
         assert_eq!(reviewer_ids(&members, "ann, bob"), vec![2, 3]);

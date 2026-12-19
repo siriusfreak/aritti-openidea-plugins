@@ -10,6 +10,8 @@ mod attributes;
 mod branch;
 mod create;
 mod fork_checkout;
+mod cache;
+mod mr_view;
 mod checkout;
 mod ci;
 mod ci_data;
@@ -29,7 +31,7 @@ use api::{Approvals, Commit, Discussion, DraftNote, FileDiff, Job, MergeRequest,
 use branch::BranchReview;
 use openidea_plugin::host::{self, storage};
 use openidea_plugin::providers::{CodeAction, CompletionItem, CompletionKind, Document, LineMarker, Providers};
-use openidea_plugin::views::{Body, Button, Field, FieldValue, TreeItem, View, ViewEvent, Viewport, Views};
+use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     Diagnostic, Error, Event, Invocation, Location, LogLevel, NotificationLevel, PickItem, Plugin, Position, Range, RepositoryStatus,
     register_plugin, text,
@@ -345,13 +347,6 @@ fn pipeline_label(status: &str) -> String {
     format!("Pipeline {label}")
 }
 
-/// Mergeability and pipeline, next to the state badge.
-fn merge_status(mr: &MergeRequest) -> String {
-    let merge = mr.detailed_merge_status.as_deref().and_then(merge_status_label);
-    let pipeline = mr.head_pipeline.as_ref().map(|p| pipeline_label(&p.status));
-
-    merge.into_iter().chain(pipeline).collect::<Vec<_>>().join(" · ")
-}
 
 fn merge_request_icon(mr: &MergeRequest) -> &'static str {
     match mr.state.as_str() {
@@ -374,18 +369,6 @@ const MORE: &str = "more-actions";
 
 const NOTE_ACTIONS: [&str; 3] = ["edit-note", "delete-note", "react"];
 
-fn approvals_text(approvals: &Approvals) -> String {
-    let names: Vec<&str> = approvals.approved_by.iter().map(|a| a.user.username.as_str()).collect();
-    let approved = match names.is_empty() {
-        true => "No approvals".to_owned(),
-        false => format!("Approved by {}", names.join(", ")),
-    };
-
-    match approvals.approvals_left {
-        0 => approved,
-        left => format!("{approved} · {left} more required"),
-    }
-}
 
 /// A key in the merge request tree: `mr:<iid>`, `d:<iid>:<discussion>`, `n:<iid>:<discussion>:<note>`
 /// (`e:…` timeline events are not selectable).
@@ -487,6 +470,12 @@ struct Details {
 
 #[derive(Default)]
 pub struct GitLab {
+    /// The list (project, filter) read from GitLab in this instance, not only from the cache.
+    list_fresh: Option<(String, String)>,
+    /// The merge request Details holds and when it was read from GitLab (0: changed here since).
+    details_at: Option<(u64, u64)>,
+    /// A merge request whose next load must come from GitLab, not the cache (after an action).
+    force_fresh: Option<u64>,
     /// Merge requests expanded in the list. Kept apart from the loaded threads: Details loads the
     /// selected merge request's threads too, and that used to expand its row in the list.
     expanded: BTreeSet<u64>,
@@ -682,6 +671,9 @@ impl GitLab {
         if self.details.as_ref().map(|d| d.mr.iid) == Some(iid) {
             return Ok(());
         }
+        if self.force_fresh.take() != Some(iid) {
+            return self.load_details_cached(project, iid).map(drop);
+        }
 
         let _task = host::begin_task("Loading merge request", false);
         let api = api::Project(project);
@@ -773,11 +765,21 @@ impl GitLab {
         let extra = extra_filter();
         let wanted = (repo.path.clone(), format!("{filter}&{extra}"));
 
+        // The list shows at once from the cache, then a background poll asks GitLab for what changed.
+        let mut stale = false;
         if self.loaded.as_ref() != Some(&wanted) {
-            let _task = host::begin_task("Loading merge requests", false);
-            let query = full_filter_query(filter, &self.me()?);
-            (self.list, self.list_more) = api::Project(&repo.path).merge_requests_first(&query, LIST_PAGES)?;
-            self.loaded = Some(wanted);
+            self.loaded = Some(wanted.clone());
+            match cache::load_list(&repo.path, &wanted.1).filter(|_| self.list_fresh.as_ref() != Some(&wanted)) {
+                Some(snapshot) => {
+                    (self.list, self.list_more) = (snapshot.mrs, snapshot.more);
+                    stale = true;
+                }
+                None => {
+                    let _task = host::begin_task("Loading merge requests", false);
+                    self.reload_list(&repo.path, filter)?;
+                    self.list_fresh = Some(wanted.clone());
+                }
+            }
         }
 
         let mut items = Vec::new();
@@ -806,6 +808,10 @@ impl GitLab {
             true => Body::Message(format!("No merge requests match the filter \"{}\".", filter_button_label(filter, &extra))),
             false => Body::Tree(items),
         };
+        let body = match stale {
+            true => ui_kit::web::with_background_poll(body, 150, serde_json::json!({"gl": "refresh-list"})),
+            false => body,
+        };
         let events = if preference(EVENTS_KEY, true) { "Hide Events" } else { "Show Events" };
 
         Ok(View::new(body)
@@ -831,6 +837,12 @@ impl GitLab {
     }
 
     fn handle_list(&mut self, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
+        if let ViewEvent::Message(raw) = &event
+            && raw.len() < 4096
+            && serde_json::from_str::<serde_json::Value>(raw).is_ok_and(|m| m["gl"] == "refresh-list")
+        {
+            return self.refresh_list_in_background(ctx);
+        }
         match event {
             ViewEvent::Button(id) if id == "refresh" => {
                 self.reset();
@@ -991,7 +1003,8 @@ impl GitLab {
             changes: diff_count,
             files: diff_count,
             commits: self.commits.as_ref().map(|(_, commits)| commits.len()),
-            pipeline: self.details.as_ref().and_then(|d| d.mr.head_pipeline.as_ref()).map(|p| p.status.clone()),
+            pipeline: self.details.as_ref().and_then(|d| d.mr.head_pipeline.as_ref()).map(|p| p.status.replace('_', " ")),
+            threads: self.details.as_ref().and_then(|d| self.threads.get(&d.mr.iid)).map(|t| t.iter().filter(|d| d.resolvable() && !d.resolved()).count()).filter(|n| *n > 0).map(|n| n.to_string()),
         }
     }
 
@@ -1002,13 +1015,15 @@ impl GitLab {
         }
         let section = Section::stored();
         let view = match section {
-            Section::Overview => self.render_details(ctx),
+            Section::Overview => self.render_mr_page(ctx, Section::Overview),
+            Section::Discussion => self.render_mr_page(ctx, Section::Discussion),
+            // Kept for their snapshot and typed-activity tools; the tabs show Overview and Discussion.
             Section::Description => self.render_markdown_description(ctx),
+            Section::Timeline => self.render_timeline(ctx),
             Section::Changes => self.render_changes(ctx),
             Section::Commits => self.render_commits(ctx),
             Section::Files => self.render_files(ctx),
             Section::Pipelines => self.render_pipelines(ctx),
-            Section::Timeline => self.render_timeline(ctx),
             Section::Drafts => self.render_local_drafts(ctx),
         }
         .unwrap_or_else(|e| View::message(&e.to_string()).button(Button::new("refresh", "Refresh").icon("refresh")));
@@ -1038,9 +1053,26 @@ impl GitLab {
             }
         }
 
+        if let ViewEvent::Message(raw) = &event {
+            // The page's actions arrive as opaque messages, whose errors the web view doesn't show:
+            // they go to the page's banner instead.
+            match self.handle_mr_message(raw, ctx) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(Error::Stale) => {
+                    refresh_mr_view(DETAILS);
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.status = Some(error.to_string());
+                    refresh_mr_view(DETAILS);
+                    return Ok(());
+                }
+            }
+        }
         if let ViewEvent::Message(raw)=&event{if raw.len()<=8192{if let Ok(message)=serde_json::from_str::<serde_json::Value>(raw){if message["type"]=="markdown-link"{return self.open_markdown_link(ctx,message["url"].as_str().ok_or(Error::Stale)?);}}}}
         match Section::stored() {
-            Section::Overview | Section::Description => self.handle_details(event, ctx),
+            Section::Overview | Section::Description | Section::Discussion => self.handle_details(event, ctx),
             Section::Changes => self.handle_changes(event, ctx),
             Section::Commits => self.handle_commits(event),
             Section::Files => self.handle_files(event, ctx),
@@ -1070,113 +1102,6 @@ impl GitLab {
         Ok(View::new(Body::Html(markdown::document(&text,&base))).button(Button::new("refresh","Refresh Description").icon("refresh")).status("Cached GitLab Markdown; images are shown as text and links open only on explicit activation."))
     }
 
-    fn render_details(&mut self, ctx: &Invocation) -> Result<View, Error> {
-        let Some(iid) = Self::selected() else {
-            return Ok(View::message("Select a merge request in the GitLab window."));
-        };
-
-        let repo = gitlab_project(ctx)?;
-        self.ensure_details(&repo.path, iid)?;
-
-        let me = self.me()?;
-        let thread = self.thread(iid).cloned();
-        let details = self.details.as_ref().ok_or("The merge request is not loaded; refresh it.")?;
-        let mr = &details.mr;
-        let opened = mr.state == "opened";
-        let comment = storage::get(COMMENT_KEY)?.unwrap_or_default();
-        let as_draft = preference(AS_DRAFT_KEY, true);
-        let emoji = note_actions_enabled().then(|| self.emoji.clone().unwrap_or_else(|| safe::EMOJIS[0].to_owned()));
-        let fields = details_fields(details, thread.as_ref(), comment, as_draft, emoji);
-        let mut merge_hint = None;
-        let mut view =
-            View::new(Body::Form(fields)).button(Button::new("comment", comment_label(as_draft, thread.is_some())).icon("review-comment"));
-
-        if !details.drafts.is_empty() {
-            view = view.button(Button::new("submit", &format!("Submit Review ({})", details.drafts.len())).icon("send"));
-        }
-
-        if let Some(thread) = thread.as_ref().filter(|t| t.resolvable()) {
-            view = view.button(Button::new("resolve", if thread.resolved() { "Unresolve Thread" } else { "Resolve Thread" }).icon("check"));
-        }
-
-        if note_actions_enabled() {
-            if self.selected_note(iid).is_some_and(|n| is_own(n, &me)) {
-                let delete = match self.confirm == Some(self.confirm_token("delete-note")) {
-                    true => "Confirm Delete Comment",
-                    false => "Delete Comment",
-                };
-                view = view
-                    .button(Button::new("edit-note", "Save Edit").icon("edit"))
-                    .button(Button::new("delete-note", delete).icon("trash"));
-            }
-
-        }
-
-        if opened {
-            if details.approvals.user_has_approved {
-                view = view.button(Button::new("unapprove", "Revoke Approval").icon("undo"));
-            }
-
-            if details.approvals.user_can_approve && !details.approvals.user_has_approved {
-                view = view.button(Button::new("approve", "Approve").icon("github-review-accepted"));
-            }
-
-            let can_merge = mr.user.as_ref().is_some_and(|u| u.can_merge);
-            let mergeable = mr.detailed_merge_status.as_deref() == Some("mergeable");
-            let merge = match self.confirm == Some(format!("merge:{}", mr.iid)) {
-                true => {
-                    let options: Vec<&str> = [(details.squash, "squash"), (details.remove_source_branch, "delete source branch")]
-                        .into_iter()
-                        .filter_map(|(on, option)| on.then_some(option))
-                        .collect();
-                    match options.is_empty() {
-                        true => format!("Confirm Merge !{} into {}", mr.iid, mr.target_branch),
-                        false => format!("Confirm Merge !{} into {} ({})", mr.iid, mr.target_branch, options.join(", ")),
-                    }
-                }
-                false => "Merge".into(),
-            };
-            view = view.button(Button::new("merge", &merge).icon("github-pr-merged").enabled(can_merge && mergeable));
-            // The merge status already explains other blocks; a hidden Merge on a ready request means no permission.
-            if mergeable && !can_merge {
-                merge_hint = Some("You cannot merge this merge request");
-            }
-
-            if mr.detailed_merge_status.as_deref() == Some("need_rebase") {
-                view = view.button(Button::new("rebase", "Rebase").icon("branch"));
-            }
-
-            view = view.button(Button::new("edit", "Edit Labels, People, Milestone…").icon("edit"));
-
-            let close = match self.confirm == Some(format!("close:{}", mr.iid)) {
-                true => format!("Confirm Close !{}", mr.iid),
-                false => "Close".into(),
-            };
-            view = view.button(Button::new("close", &close).icon("github-pr-closed"));
-        }
-
-        if mr.state == "closed" {
-            view = view.button(Button::new("reopen", "Reopen").icon("github-pr-open"));
-        }
-
-        if repo.status.branch.as_deref() != Some(branch::local_branch(mr).as_str()) && mr.state != "merged" && is_window_repository(&repo, ctx) {
-            view = view.button(Button::new("checkout", "Check Out Branch").icon("branch"));
-        }
-
-        view = view
-            .button(Button::new("browser", "Open on GitLab").icon("external-link"))
-            .button(Button::new(MORE, "More…").icon("more"))
-            .button(Button::new("refresh", "Refresh").icon("refresh"));
-
-        let mut summary = details_summary(details);
-        if let Some(hint) = merge_hint {
-            summary.push_str(&format!(" · {hint}"));
-        }
-        Ok(match &self.status {
-            Some(status) => view.status(&format!("{status} · {summary}")),
-            None => view.status(&summary),
-        })
-    }
 
     /// Secondary Overview actions behind More…; only those available for the loaded merge request.
     fn more_actions(&mut self) -> Result<Vec<(&'static str, &'static str)>, Error> {
@@ -1423,65 +1348,8 @@ impl GitLab {
     }
 }
 
-fn comment_label(as_draft: bool, reply: bool) -> &'static str {
-    match (as_draft, reply) {
-        (true, _) => "Add to Review",
-        (false, true) => "Reply",
-        (false, false) => "Comment",
-    }
-}
 
-/// State, branches, author, mergeability, pipeline and approvals on one line.
-fn details_summary(details: &Details) -> String {
-    let mr = &details.mr;
-    let state = match mr.draft {
-        true => format!("{} · Draft", state_label(&mr.state)),
-        false => state_label(&mr.state),
-    };
-    let parts = [
-        state,
-        format!("{} → {}", mr.source_branch, mr.target_branch),
-        mr.author.username.clone(),
-        merge_status(mr),
-        approvals_text(&details.approvals),
-    ];
 
-    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
-}
-
-/// Only comment and merge options are editable; metadata is selectable text.
-fn details_fields(details: &Details, thread: Option<&Discussion>, comment: String, as_draft: bool, emoji: Option<String>) -> Vec<Field> {
-    let mut fields = Vec::new();
-
-    if let Some(thread) = thread {
-        let first = &thread.notes[0];
-        let note = format!("{}: {}", first.author.username, note_line(&first.body));
-        fields.push(Field::new("replying-to", "Replying to", FieldValue::readonly_text(&note, false)));
-    }
-
-    let label = if thread.is_some() { "Reply" } else { "Comment" };
-    fields.push(Field::new(COMMENT_KEY, label, FieldValue::Multiline(comment)));
-    fields.push(Field::new(AS_DRAFT_KEY, "Add to my review (published when you submit the review)", FieldValue::Checkbox(as_draft)));
-
-    if let Some(emoji) = emoji {
-        fields.push(Field::new("emoji", "Reaction", FieldValue::Choice(safe::EMOJIS.map(str::to_owned).to_vec(), emoji)));
-    }
-
-    if details.mr.state == "opened" {
-        fields.push(Field::new(
-            "remove-source-branch",
-            "Delete source branch on merge",
-            FieldValue::Checkbox(details.remove_source_branch),
-        ));
-        fields.push(Field::new("squash", "Squash commits on merge", FieldValue::Checkbox(details.squash)));
-    }
-
-    if let Some(description) = details.mr.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        fields.push(Field::new("description", "Description", FieldValue::readonly_text(description, true)));
-    }
-
-    fields
-}
 
 /// Only your own comments can be edited or deleted; GitLab writes system notes. An unknown id (0) owns nothing.
 fn is_own(note: &Note, me: &User) -> bool {
@@ -1689,6 +1557,15 @@ impl Plugin for GitLab {
             "edit-merge-request" => return self.edit_merge_request(ctx),
             "checkout-source-cli" => return self.checkout_source_cli(ctx),
             "checkout-merge-request" => return self.check_out_merge_request(ctx, arg),
+            "next-unresolved-thread" | "previous-unresolved-thread" => {
+                if Self::selected().is_none() {
+                    return Err("Select a merge request in the GitLab window first.".into());
+                }
+                self.set_section(sections::Section::Discussion)?;
+                ui_kit::web::reveal_view(DETAILS, include_str!("ui_config.json"))?;
+                let step = if id == "next-unresolved-thread" { "next" } else { "prev" };
+                ui_kit::web::post_view_message(DETAILS, &serde_json::json!({"glFocus": step}).to_string(), include_str!("ui_config.json"))?;
+            }
             "rerequest-review" => { self.rerequest_review(ctx)?; return Ok(None); },
             "show-branch-merge-request" => {
                 // The command is about the window's branch, so the panel follows the window's repository again.

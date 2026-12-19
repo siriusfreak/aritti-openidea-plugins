@@ -841,6 +841,7 @@ impl GitLab {
 
     /// Forgets the loaded merge request and redraws everything that shows it.
     pub(crate) fn reload_merge_request(&mut self, iid: u64) {
+        self.force_fresh = Some(iid);
         self.loaded = None;
         self.details = None;
         self.threads.remove(&iid);
