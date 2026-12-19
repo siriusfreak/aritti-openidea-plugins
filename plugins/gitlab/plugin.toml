@@ -12,7 +12,7 @@ Next release: Large repositories: opening or saving a file no longer reads the r
 0.2.0: Merge Request window sections, distinct window icons and plugin icon."""
 categories = ["vcs"]
 icon = "icon.svg"
-engines.openidea = "^1.14"
+engines.openidea = "^1.18"
 wasm = "dist/plugin.wasm"
 activation = ["on-view:merge-requests", "on-event:vcs-changed", "on-event:file-opened", "on-event:file-saved", "on-file:**/.gitlab-ci.yml", "on-file:**/*.gitlab-ci.yml"]
 
@@ -21,8 +21,9 @@ required = ["vcs.read", "editor.read", "net:gitlab.com", "secrets", "storage"]
 # clipboard: Copy Link and the snippet URL. project.read: jump to a line, review threads in the editor,
 # and find the GitLab repositories of a multi-repository workspace for the Repository picker.
 # events: the current branch's merge request. process:git: check out, clone, share, and read the remotes of child repositories.
-optional = ["clipboard", "project.read", "events", "process:git", "process:glab", "net:ask"]
-# net:ask: a self-hosted HTTPS server set in the server setting, approved on first use.
+optional = ["clipboard", "project.read", "events", "process:git", "process:glab", "net:setting:server", "net:ask"]
+# net:setting:server: the self-hosted HTTPS server of the server setting, approved in Settings (API 1.18); it then
+# works from the GitLab window and the status bar too. net:ask: the same server approved on first use, from commands only.
 
 [[contributes.markerIcons]]
 id = "thread"
