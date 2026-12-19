@@ -306,7 +306,7 @@
     item(tr("shared.showDetails","Show Details…"),()=>showDetails(row,body),"info");
     return menu;
   }
-  function activate(row, body) { if(row.activationEnabled === false) return; if(body.kind === "tree" && row.expandable){event({kind:row.expanded ? "collapse":"expand",key:row.key});return;} event(body.kind === "table" ? { kind: "table-activate", row: row.row } : { kind: "activate", key: row.key }); }
+  function activate(row, body) { if(row.activationEnabled === false) return; if(body.kind === "tree" && row.expandable && state.model.activateExpandable !== true){event({kind:row.expanded ? "collapse":"expand",key:row.key});return;} event(body.kind === "table" ? { kind: "table-activate", row: row.row } : { kind: "activate", key: row.key }); }
   function methodBadges(value) {
     const methods = typeof value === "string" ? [...new Set(value.toUpperCase().split("|"))] : [];
     const known = ["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","TRACE","CONNECT","ANY","*"];
@@ -493,6 +493,8 @@
         rowNode.append(td);
       });
       rowNode.addEventListener("click", () => { if(!current())return;selectVisible(row);rowEvent(body.kind === "table" ? {kind:"table-select",row:row.row} : {kind:"select",key:row.key}); });
+      // A double click activates; it must not also select the label's text.
+      rowNode.addEventListener("mousedown",e => {if(e.detail > 1)e.preventDefault();});
       rowNode.addEventListener("dblclick",() => {if(current())activate(row,body);});
       rowNode.addEventListener("keydown",e => {
         if(e.target !== rowNode || !current() || e.ctrlKey || e.metaKey || e.altKey) return;

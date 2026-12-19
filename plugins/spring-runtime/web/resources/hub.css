@@ -66,6 +66,9 @@ tbody tr:hover{background:var(--ui-hover)}
 .tree-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Trees fit the dock: fixed layout, one line per cell with an ellipsis (full text in the tooltip), no horizontal scroll. */
 table.resource-tree{table-layout:fixed;width:100%}
+/* Rows are controls: a double click opens or toggles them instead of selecting text, whose
+   highlight clashed with the selected row's background. */
+table.resource-tree tbody tr{user-select:none;-webkit-user-select:none}
 table.resource-tree td{max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 table.resource-tree:not(.resource-tree--plain) th:nth-child(2),table.resource-tree td.tree-details{width:34%;max-width:320px}
 table.resource-tree td.tree-details{color:var(--ui-muted)}

@@ -33,6 +33,9 @@
   "project_free_buttons": [
     "new-token"
   ],
+  "activate_expandable": [
+    "merge-requests"
+  ],
   "count_labels": {
     "merge-requests": "merge requests",
     "gitlab-projects": "projects"
