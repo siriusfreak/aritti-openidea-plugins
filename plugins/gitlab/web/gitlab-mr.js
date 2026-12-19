@@ -12,7 +12,7 @@
   const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
   const btn = (label, cls, onClick, title) => {
     const b = el("button", label, `ui-button ${cls || ""}`.trim()); b.type = "button";
-    if (title) b.title = title; if (onClick) b.addEventListener("click", onClick); return b;
+    if (title) b.title = title; if (onClick) b.addEventListener("click", guard(onClick)); return b;
   };
   const relative = iso => {
     const at = Date.parse(iso); if (!at) return "";
@@ -26,13 +26,30 @@
   };
   const chip = (text, tone, onClick, title) => {
     const c = el(onClick ? "button" : "span", text, `gl-chip gl-chip--${tone || "neutral"}`);
-    if (onClick) { c.type = "button"; c.addEventListener("click", onClick); }
+    if (onClick) { c.type = "button"; c.addEventListener("click", guard(onClick)); }
     if (title) c.title = title; return c;
   };
   const avatar = name => { const a = el("span", (name || "?").slice(0, 1).toUpperCase(), "gl-avatar"); a.setAttribute("aria-hidden", "true"); return a; };
   const pipelineTone = status => ({ success: "success", failed: "danger", canceled: "neutral", skipped: "neutral", running: "info", pending: "warning", created: "warning", manual: "warning" })[status] || "neutral";
 
+  // Errors inside the IDE's web view reach the page's error handler as a bare "Script error."
+  // (the page's origin is opaque), so they are caught here and reported with their text.
+  const report = error => {
+    const message = `GitLab page: ${error && error.message ? error.message : String(error)}`;
+    window.dispatchEvent(new CustomEvent("ui-kit-notification", { detail: { message, warning: true } }));
+  };
+  const guard = fn => function (...args) { try { return fn.apply(this, args); } catch (error) { report(error); } };
+
   function mount(container, m, bridge) {
+    try { return mountPage(container, m, bridge); }
+    catch (error) {
+      report(error);
+      container.replaceChildren(el("div", "This merge request page could not be shown. Refresh to try again.", "gl-empty"));
+      return null;
+    }
+  }
+
+  function mountPage(container, m, bridge) {
     const send = message => bridge.send({ ...message, iid: m.iid });
     if (view.asDraft == null) view.asDraft = m.replyAsDraft !== false;
     const root = el("div", null, "gl-mr"); container.append(root);
@@ -152,7 +169,7 @@
         b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(view.filter === id)); seg.append(b);
       }
       bar.append(seg);
-      const toggle = (label, key) => { const l = el("label", null, "gl-toggle"); const c = el("input"); c.type = "checkbox"; c.checked = view[key]; c.addEventListener("change", () => { view[key] = c.checked; rerender(); }); l.append(c, el("span", label)); return l; };
+      const toggle = (label, key) => { const l = el("label", null, "gl-toggle"); const c = el("input"); c.type = "checkbox"; c.checked = view[key]; c.addEventListener("change", guard(() => { view[key] = c.checked; rerender(); })); l.append(c, el("span", label)); return l; };
       bar.append(toggle("Hide bots", "hideBots"), toggle("Hide system events", "hideSystem"));
       const nav = el("span", null, "gl-nav");
       nav.append(btn("↑", "gl-icon-button", () => jump(-1), "Previous unresolved thread (Alt+↑)"), btn("↓", "gl-icon-button", () => jump(1), "Next unresolved thread (Alt+↓)"));
@@ -243,10 +260,10 @@
       const go = () => { const text = area.value.trim(); if (!text) { area.focus(); return; } drafts.delete(id); openReplies.delete(id); focusAfterRender = null; submit(text); area.value = ""; close(); };
       area.addEventListener("focus", open);
       area.addEventListener("input", () => { drafts.set(id, area.value); });
-      area.addEventListener("keydown", e => {
+      area.addEventListener("keydown", guard(e => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); }
         else if (e.key === "Escape") { e.preventDefault(); if (!area.value.trim()) { drafts.delete(id); close(); } else area.blur(); }
-      });
+      }));
       box.append(area, controls);
       if (!collapsible || openReplies.has(id) || area.value) open();
       if (focusAfterRender === id) queueMicrotask(() => { area.focus(); area.setSelectionRange(area.value.length, area.value.length); });
@@ -256,7 +273,7 @@
     }
 
     function wireLinks(scope) {
-      scope.querySelectorAll("a[data-markdown-url]").forEach(a => a.addEventListener("click", e => { e.preventDefault(); send({ gl: "link", url: a.dataset.markdownUrl }); }));
+      scope.querySelectorAll("a[data-markdown-url]").forEach(a => a.addEventListener("click", guard(e => { e.preventDefault(); send({ gl: "link", url: a.dataset.markdownUrl }); })));
     }
 
     function unresolvedCards() { return [...root.querySelectorAll(".gl-thread[data-unresolved]")]; }
@@ -300,21 +317,27 @@
     }
 
     function rerender() { container.replaceChildren(); cleanup(); const again = mount(container, m, bridge); cleanupRef = again; }
-    const keys = e => {
+    const keys = guard(e => {
       if (!e.altKey || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
       if (m.section !== "discussion") return;
       e.preventDefault(); jump(e.key === "ArrowDown" ? 1 : -1);
-    };
+    });
     document.addEventListener("keydown", keys);
     if (!container.glListening) {
       container.glListening = true;
       bridge.onMessage(text => { try { const msg = JSON.parse(text); if (msg.glFocus) container.glJump?.(msg.glFocus === "prev" ? -1 : 1); } catch { /* not ours */ } });
     }
     container.glJump = jump;
-    const observer = new ResizeObserver(() => renderActions()); observer.observe(root);
-    renderActions();
+    let widthClass = null, frame = 0;
+    const relayout = guard(() => {
+      frame = 0;
+      const w = root.clientWidth, next = w < 380 ? "xs" : w < 560 ? "s" : "l";
+      if (next !== widthClass) { widthClass = next; renderActions(); }
+    });
+    const observer = new ResizeObserver(() => { if (!frame) frame = requestAnimationFrame(relayout); }); observer.observe(root);
+    relayout();
     let cleanupRef = null;
-    const cleanup = () => { observer.disconnect(); document.removeEventListener("keydown", keys); };
+    const cleanup = () => { observer.disconnect(); if (frame) cancelAnimationFrame(frame); document.removeEventListener("keydown", keys); };
     return () => { cleanup(); cleanupRef?.(); };
   }
 
