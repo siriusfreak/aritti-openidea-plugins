@@ -5219,3 +5219,22 @@ fn the_list_counts_merge_requests() {
     assert_eq!(reply["model"]["countLabel"], "merge requests");
     assert_eq!(reply["model"]["body"]["kind"], "tree");
 }
+
+/// The list reads at most two pages and says so; it used to read up to ten in a row.
+#[test]
+fn the_list_reads_the_100_newest_and_says_there_are_more() {
+    let host = setup();
+    host.on_fetch(|req| {
+        if req.url.contains("/merge_requests?") {
+            let page: usize = req.url.split("page=").last().and_then(|p| p.split('&').next()).and_then(|p| p.parse().ok()).unwrap_or(1);
+            let items: Vec<String> = (0..50).map(|n| MR.replace("\"iid\": 7", &format!("\"iid\": {}", page * 100 + n))).collect();
+            return ok(&format!("[{}]", items.join(",")));
+        }
+        gitlab(req)
+    });
+    let mut plugin = GitLab::default();
+    let view = plugin.render(LIST, None, &host.invocation()).unwrap();
+    let pages = host.requests().iter().filter(|r| r.url.contains("/merge_requests?")).count();
+    assert_eq!(pages, 2);
+    assert!(view.status.as_deref().unwrap_or("").contains("the 100 newest"), "{:?}", view.status);
+}

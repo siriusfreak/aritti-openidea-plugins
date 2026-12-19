@@ -716,6 +716,22 @@ impl Project<'_> {
         self.path(&format!("/merge_requests/{iid}{rest}"))
     }
 
+    /// The first `pages` pages (50 each) of the merge request list, and whether there are more.
+    /// The list view stops there: a busy project's 500 merge requests took ten sequential requests
+    /// while the panel, the editor and the status bar waited.
+    pub fn merge_requests_first(&self, query: &str, pages: usize) -> Result<(Vec<MergeRequest>, bool), Error> {
+        let mut all: Vec<MergeRequest> = Vec::new();
+        for page in 1..=pages {
+            let items: Vec<MergeRequest> = parse(rest("GET", &self.path(&format!("/merge_requests?{query}&per_page=50&page={page}")), None)?)?;
+            let last = items.len() < 50;
+            all.extend(items);
+            if last {
+                return Ok((all, false));
+            }
+        }
+        Ok((all, true))
+    }
+
     /// `query` is the filter part of the query string (`state=opened&scope=all`).
     pub fn merge_requests(&self, query: &str) -> Result<Vec<MergeRequest>, Error> {
         paged(&self.path(&format!("/merge_requests?{query}")), 50)

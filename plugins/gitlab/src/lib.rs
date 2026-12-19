@@ -242,6 +242,9 @@ fn window_repository(repo: &Repo, ctx: &Invocation) -> Result<(), Error> {
     }
 }
 
+/// Pages of 50 the merge request list reads: the 100 newest; Filter narrows the rest.
+const LIST_PAGES: usize = 2;
+
 const NO_REPOSITORY: &str = "The project is not in a git repository.";
 const NO_REMOTE: &str = "The repository has no remote on the configured GitLab server. \
 Share it on GitLab, clone a project from the Projects tab, or check the GitLab server in Settings › Plugins › GitLab.";
@@ -478,6 +481,8 @@ struct Details {
 
 #[derive(Default)]
 pub struct GitLab {
+    /// Whether the merge request list stopped at [`LIST_PAGES`] with more on the server.
+    list_more: bool,
     me: Option<User>,
     timeline: timeline::State,
     draft_selected: Option<u64>,
@@ -761,7 +766,7 @@ impl GitLab {
         if self.loaded.as_ref() != Some(&wanted) {
             let _task = host::begin_task("Loading merge requests", false);
             let query = full_filter_query(filter, &self.me()?);
-            self.list = api::Project(&repo.path).merge_requests(&query)?;
+            (self.list, self.list_more) = api::Project(&repo.path).merge_requests_first(&query, LIST_PAGES)?;
             self.loaded = Some(wanted);
         }
 
@@ -798,7 +803,10 @@ impl GitLab {
             .button(Button::new("repo", "Repository").icon("module"))
             .button(Button::new("filter", &filter_button_label(filter, &extra)).icon("filter"))
             .button(Button::new("events", events).icon("github-timeline"))
-            .status(&format!("{} · {}", repo.path, filter_label(filter))))
+            .status(&match self.list_more {
+                true => format!("{} · {} · the {} newest; use Filter or search to narrow", repo.path, filter_label(filter), LIST_PAGES * 50),
+                false => format!("{} · {}", repo.path, filter_label(filter)),
+            }))
     }
 
     /// The error as a message, with the repository picker when the workspace still has repositories to offer.
@@ -2039,7 +2047,7 @@ impl GitLab {
         let title = create::get(create::TITLE_KEY);
         let invalid = create::validation(&source, &target, &title);
 
-        let mut view = View::new(Body::Form(create::fields(&self.create)))
+        let view = View::new(Body::Form(create::fields(&self.create)))
             .button(Button::new("create-submit", "Create Merge Request").icon("github-pr-open").enabled(invalid.is_none()))
             .button(Button::new("create-more", "More…").icon("more"));
         let summary = format!("New merge request in {}", repo.path);

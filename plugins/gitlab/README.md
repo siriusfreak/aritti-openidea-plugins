@@ -14,10 +14,23 @@ GitLab merge requests in OpenIDEA. List them, follow their timeline, review the 
 ## Quick start
 
 1. Install the plugin ([how](../../README.md#install-a-plugin)).
-2. Run **GitLab: Create Access Token** (or click **Create Access Token** in the GitLab tool window). It opens GitLab's token page with the name `OpenIDEA GitLab` and the `api` and `read_user` scopes filled in.
-3. Paste the token into Settings › Plugins › GitLab (**GitLab personal access token**).
-4. Self-hosted GitLab: in Settings › Plugins › GitLab, under **Permissions**, allow `net:setting:server`. Then set **GitLab server** to its HTTPS URL (for example `https://gitlab.example.com`) and click **Allow** when OpenIDEA asks to approve the host. If the server was already set, click **Approve** next to the host under **Permissions** instead. The first request asks once more before your token is sent there.
-5. Open the **GitLab** tool window (left). Your merge requests appear; select one to see its details.
+2. **gitlab.com:** skip to step 4.
+3. **Self-hosted GitLab** (do this before making the token, so the token page opens on your server):
+   1. Settings › Plugins › GitLab › **Permissions**: allow `net:setting:server`.
+   2. Settings › Plugins › GitLab: set **GitLab server** to its HTTPS URL, for example `https://gitlab.example.com`, and click **Allow** when OpenIDEA asks to approve the host. (Server already set? Click **Approve** next to the host under **Permissions**.)
+4. Run **GitLab: Create Access Token** (or click **Create Access Token** in the GitLab tool window). GitLab's token page opens with the name `OpenIDEA GitLab` and the `api` and `read_user` scopes filled in.
+5. Paste the token into Settings › Plugins › GitLab › **GitLab personal access token**.
+6. Optional permissions, in Settings › Plugins › GitLab › **Permissions**: `events` (status bar and threads in the editor), `process:git` (checkout, worktrees, clone) and `project.read` (jump to lines, child repositories).
+7. Open the **GitLab** tool window (left). Your merge requests appear. A self-hosted server asks once whether to send your token there. Select a merge request to see it in **Details**.
+
+If the window shows a message instead of merge requests, it names the setting or permission to change. See [Troubleshooting](#troubleshooting).
+
+## How it works
+
+- The **GitLab** tool window asks GitLab when you open it, click **Refresh**, change the filter or select a merge request. Nothing polls in the background.
+- The status bar item and the threads in the editor come from one lookup of the current branch's merge request. It runs after a repository change when the branch, its upstream or its commit changed, and at most every 5 minutes otherwise. Opening and saving files never triggers it. After a failure it waits a minute.
+- The list shows the 100 newest merge requests for the filter; **Filter** and search narrow it.
+- Long loads show progress in the IDE's status bar. The plugin works on one thing at a time: while a slow GitLab server answers, the plugin's own gutter markers and actions wait. Typing and the rest of the IDE don't.
 
 ## Features
 
@@ -274,7 +287,8 @@ The token is added to requests by the IDE; the plugin never reads it ([how token
 | "The IDE shows pickers only for commands." | Run **GitLab: Edit Merge Request** from Search Everywhere. |
 | Clicking a diff line does nothing in **Changes** | The desktop IDE blocks scripts in plugin pages. Comment from **Overview** or on GitLab. Use **Files** for Viewed. |
 | "Snapshot … budget exhausted; retry explicitly." | Wait a moment, then **Refresh Snapshot** again. |
-| Lists look incomplete | Long lists stop after 10 pages or 35 s. Use **Filter** to narrow them. |
+| Lists look incomplete | The merge request list shows the 100 newest for the filter; other long lists stop after 10 pages or 35 s. Use **Filter** to narrow them. |
+| The IDE feels slow with the plugin in a large repository | Update to this version: it no longer reads the repository on every file open. If it still lags, turn off **Show the current branch's unresolved merge request threads in the editor**, or turn off the `events` permission (no status bar item then). |
 | A child clone that git ignores isn't offered | Click **Repository**: it lists the ignored and untracked folders, which the panel doesn't do on its own. |
 
 More: [repository troubleshooting](../../README.md#troubleshooting).
@@ -282,7 +296,7 @@ More: [repository troubleshooting](../../README.md#troubleshooting).
 ## Limitations
 
 - One server at a time (gitlab.com or one HTTPS self-hosted instance), with two account slots. No OAuth login and no account manager.
-- Lists stop at 10 pages: 500 merge requests, 1,000 threads per merge request, 1,000 projects, 1,000 diff files.
+- The merge request list shows the 100 newest per filter. Other lists stop at 10 pages: 1,000 threads per merge request, 1,000 projects, 1,000 diff files.
 - No commenting from the editor gutter. Per-commit diffs are read-only.
 - Line comments, replies, resolving and Viewed in **Changes** need scripts, which the desktop IDE currently blocks in plugin pages. Comment from **Overview** or on GitLab instead. Viewed also works in **Files**.
 - Threads in the editor don't move with unsaved edits.
