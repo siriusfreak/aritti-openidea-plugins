@@ -60,24 +60,30 @@ A workspace folder can hold several independent git repositories: the folder's o
 
 ### Review a merge request
 
-**Details** shows the selected merge request. A row of section buttons switches between **Overview**, **Description**, **Changes**, **Commits**, **Files**, **Pipelines**, **Timeline** and **Local Drafts**. The active one has a dot; the others show counts from cached data. The choice is remembered, even when you select another merge request. A failing section shows the error with **Refresh**.
+**Details** shows the selected merge request. Its tabs are **Overview**, **Discussion**, **Changes**, **Files**, **Commits** and **Pipelines**; the choice is remembered when you select another merge request.
 
-**Overview** is the main form.
+The header is the same on every tab:
 
-- A comment field, or a reply field under the note you reply to.
-- **Add to my review** (on by default) keeps the comment as a pending review comment.
-- The status line sums up state, draft, branches, author, merge status, pipeline and approvals.
-- Buttons appear when they apply:
-  - **Comment**, **Reply** or **Add to Review**.
-  - **Submit Review (n)** publishes pending comments. Text in the comment field is posted as a summary.
-  - **Resolve Thread** / **Unresolve Thread**, **Approve** / **Revoke Approval**.
-  - **Merge**, when you can merge and GitLab reports `mergeable`. Options: **Delete source branch** and **Squash commits**. Click twice: the second click reads *Confirm Merge !iid into target* with the chosen options. If the request is ready but you lack the rights, the status line says *You cannot merge this merge request*.
-  - **Rebase**, when GitLab reports `need_rebase`.
-  - **Edit Labels, People, Milestone…** (same as **GitLab: Edit Merge Request**), **Close** (click twice), **Reopen**.
-  - **Check Out Branch**, when the merge request isn't merged and isn't the current branch.
-  - **Open on GitLab**, **More…**, **Refresh**.
-- **More…** holds the less frequent actions that apply: **React**, **Add Me as Reviewer**, **Re-request Review…**, **Mark as Draft** / **Mark as Ready**, **Open MR Snapshot**, **Open Diff Snapshot**, **Open Existing Worktree** and **Copy Link**.
-- Your own comments (not system notes) get **Edit**, **Delete** (click twice) and an award emoji (**More…** › **React**) from eight: `thumbsup`, `thumbsdown`, `heart`, `tada`, `laughing`, `confused`, `rocket`, `eyes`.
+- Title and `!iid`, state (Open, Draft, Merged, Closed), author, and `source → target` with a button that copies the source branch.
+- Chips: the pipeline (click to open it), approvals given out of required, unresolved threads (click to jump to the first one), conflicts or the merge status.
+- **Check out** (the main button) switches to the merge request's branch; when it is already checked out it reads **Pull** and fetches its latest commits. **Approve** / **Revoke approval**. **Merge**, with **▾** for **Squash commits** and **Delete source branch**; it asks before merging. **Open in browser**.
+- **⋯** holds the rest: edit labels, assignees, reviewers, milestone or title, mark as draft or ready, re-request review, rebase, close or reopen, copy link, open an existing worktree, MR and diff snapshots, the activity table, refresh. In a narrow window the header stacks and the buttons that don't fit move into **⋯**.
+
+**Overview** shows the description, rendered, with reviewers, assignees, labels and milestone, and a box to comment on the merge request.
+
+**Discussion** shows the threads:
+
+- **Unresolved**, **All** or **Mine**; **Hide bots** and **Hide system events**.
+- Each comment shows its author, when it was written, and its text rendered. A thread on a diff line has a `path:line` link that opens the file at that line.
+- **Reply…** opens a reply box under the thread. Ctrl+Enter (⌘+Enter on macOS) sends it, Esc closes it, and the text survives refreshes.
+- **Add to review** next to the send button keeps the reply pending until you submit the review (on by default; your choice is remembered). Without it the comment is posted at once.
+- **Resolve** / **Unresolve** on every resolvable thread. Resolved threads are collapsed; click **Show** to read them.
+- Emoji buttons under the first comment of a thread add or remove your reaction.
+- Alt+↓ and Alt+↑ move to the next and previous unresolved thread; so do **GitLab: Next Unresolved Thread** and **GitLab: Previous Unresolved Thread**.
+
+When you have pending review comments, a bar at the bottom reads *Review: n pending comments* with **Submit review** and **Discard**.
+
+Details shows at once when the merge request was opened before (also after an IDE restart) or prepared in the background, and then updates itself; "Updating…" shows next to the title meanwhile. Your own actions show at once and are confirmed by the update.
 
 **Changes** shows the full diff, one block per file with `+added −removed`. Existing threads and pending comments sit under their lines.
 
@@ -92,13 +98,13 @@ A workspace folder can hold several independent git repositories: the folder's o
 
 **Pipelines** shows the newest 20 pipelines with their jobs by stage. Retry a job or pipeline, cancel a pipeline (click twice), or open it on GitLab. See [job logs](#read-only-snapshots-and-job-logs).
 
-**Timeline** lists discussions and activity with Kind, Author, When, Status and Summary columns, plus search and facets.
+**Activity table** (**⋯** › **Activity Table**) lists discussions and activity with Kind, Author, When, Status and Summary columns, plus search and facets.
 
 - **Refresh Timeline** reads new data from GitLab. Opening and filtering use cached data only.
 - **Open** opens the merge request or comment page on GitLab.
 - **Reply in Overview** selects the discussion and returns to the reply form. It doesn't post or clear an unsent draft.
 
-**Local Drafts** keeps up to 50 unsent review comments per merge request, saved in the plugin.
+**Local Drafts** (no longer a tab; earlier drafts stay in plugin storage) kept up to 50 unsent review comments per merge request.
 
 - **Add Draft**, **Edit**, **Delete**, **Clear All**.
 - **Submit All to Review** adds them to your pending review.
@@ -108,7 +114,7 @@ The `commitsView` and `pipelineView` settings turn off **Commits** and **Pipelin
 
 ### Read descriptions and comments
 
-The **Description** and diff comments render CommonMark: tables, task lists, strikethrough and code blocks.
+Descriptions, comments and diff comments render CommonMark: tables, task lists, strikethrough and code blocks.
 
 - Raw HTML is shown as text.
 - Only HTTP(S) links without embedded credentials are kept.
@@ -220,6 +226,7 @@ Find them in Search Everywhere › Actions (⇧⇧) under **GitLab**; bind keys 
 | **GitLab: Create Merge Request** | Opens the **New Merge Request** tab (branches, title, description, assignee, reviewers, labels, squash, branch deletion, draft), then creates the merge request. | Tools |
 | **GitLab: Share Project** | Creates a GitLab project and pushes this repository to it. Needs a commit, a checked-out branch and no GitLab remote yet. | Tool window button, when there is no GitLab remote |
 | **GitLab: Show Current Branch's Merge Request** | Selects the current branch's merge request (also in the status bar item's menu). | — |
+| **GitLab: Next Unresolved Thread** / **GitLab: Previous Unresolved Thread** | Shows **Discussion** of the selected merge request and moves to the next or previous unresolved thread. | Alt+↓ / Alt+↑ in **Discussion** |
 | **GitLab: Check Out Merge Request Branch** | Fetches only the selected merge request's branch and switches to it; asks to stash local changes; offers a worktree that already has the branch. | Merge Requests row context menu **Check Out Branch**, Details button **Check Out Branch** |
 | **GitLab: Open Merge Request in Worktree** | Adds a detached worktree for the merge request in a sibling folder. | — |
 | **GitLab: Open Existing Merge Request Worktree** | Opens a local worktree that matches the merge request's head, in a new window. Creates nothing. | Details › **More…** |

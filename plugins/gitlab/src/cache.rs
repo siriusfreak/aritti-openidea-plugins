@@ -71,6 +71,7 @@ pub(crate) fn clear() {
         let _ = storage::delete(&key);
     }
     let _ = storage::delete(INDEX_KEY);
+    let _ = storage::delete(ME_KEY);
 }
 
 fn index() -> Vec<(String, u64)> {
@@ -145,4 +146,19 @@ pub(crate) fn fetch_details(project: &str, iid: u64) -> Result<DetailsSnapshot, 
         drafts: api.draft_notes(iid)?,
         discussions: api.discussions(iid)?,
     })
+}
+
+const ME_KEY: &str = "gl-cache:me";
+
+/// The signed-in user, for the current server and account slot.
+pub(crate) fn load_me() -> Option<api::User> {
+    check_account();
+    serde_json::from_str(&storage::get(ME_KEY).ok()??).ok()
+}
+
+pub(crate) fn save_me(me: &api::User) {
+    check_account();
+    if let Ok(json) = serde_json::to_string(me) {
+        let _ = storage::set(ME_KEY, &json);
+    }
 }

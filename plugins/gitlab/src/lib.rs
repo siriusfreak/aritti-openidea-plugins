@@ -552,7 +552,15 @@ impl GitLab {
             return Ok(me.clone());
         }
 
-        let me = api::current_user()?;
+        // Kept with the cache (per server and account slot), so a restarted instance doesn't ask again.
+        let me = match cache::load_me() {
+            Some(me) => me,
+            None => {
+                let me = api::current_user()?;
+                cache::save_me(&me);
+                me
+            }
+        };
         self.me = Some(me.clone());
 
         Ok(me)
