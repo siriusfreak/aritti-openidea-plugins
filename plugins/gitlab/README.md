@@ -260,7 +260,8 @@ The token is added to requests by the IDE; the plugin never reads it ([how token
 | "The remote origin is on …, but the GitLab server setting is …" | The repository's remote is on another host than **GitLab server**. If that host is your GitLab, set **GitLab server** to its HTTPS URL. |
 | "GitLab rejected the access token." (401) | The token is wrong, expired or missing `api` / `read_user`. Make a new one. Check **GitLab.com account slot** points at the token you set. |
 | "The repository has no remote on the configured GitLab server…" | Click **Share Project on GitLab…** to publish it, add a remote on your GitLab server, or set **GitLab server** to match your remote. Plain-HTTP servers aren't supported. |
-| A self-hosted server isn't used | The value must be an HTTPS URL; an invalid value falls back to gitlab.com. |
+| A self-hosted server isn't used | The value must be an HTTPS URL; anything else is reported as an error, and nothing falls back to gitlab.com. |
+| "GitLab server must be a valid HTTPS URL…" | Set **GitLab server** to the HTTPS URL of a self-hosted server, or clear it to use gitlab.com. Plain HTTP and other values are refused. |
 | "OpenIDEA has not allowed the GitLab plugin to connect to … yet" or "permission denied: net:… is not granted" | In Settings › Plugins › GitLab, under **Permissions**, allow `net:setting:server` and click **Approve** next to your server's host. |
 | "Token not sent to … yet" | Open the GitLab window or run a GitLab command, and confirm sending the token to your server. |
 | "Checking out a branch needs the process:git permission. Allow it in Settings › Plugins › GitLab." (or "Adding a worktree needs…") | Allow `process:git`. |
